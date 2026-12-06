@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#141414">
+  <title>CRM de Captação — Faculdade Gaia</title>
+  <link rel="icon" type="image/png" href="img/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <a class="pular" href="#conteudo">Pular para o conteúdo</a>
+
+  <!-- Login (também aparece por cima da tela quando a sessão expira) -->
+  <div id="login" class="login" hidden>
+    <div class="login-caixa">
+      <p class="marca">Faculdade <strong>Gaia</strong></p>
+      <h1>CRM de Captação</h1>
+      <p class="login-sub">Entre com a sua conta Google cadastrada pela coordenação.</p>
+      <div id="login-botao" class="login-botao"></div>
+      <p id="login-msg" class="login-msg" role="alert"></p>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topo">
+      <a href="#/fila" class="marca">Faculdade <strong>Gaia</strong> <span class="marca-crm">CRM</span></a>
+      <div class="topo-usuario">
+        <span id="usuario-nome" class="usuario-nome"></span>
+        <button type="button" id="sair" class="btn btn-texto">Sair</button>
+      </div>
+    </header>
+
+    <nav class="nav" aria-label="Menu principal">
+      <a href="#/fila" data-rota="fila"><span class="nav-icone" aria-hidden="true">☰</span><span>Minha fila</span></a>
+      <a href="#/funil" data-rota="funil"><span class="nav-icone" aria-hidden="true">▥</span><span>Funil</span></a>
+      <a href="#/novo" data-rota="novo"><span class="nav-icone" aria-hidden="true">＋</span><span>Novo lead</span></a>
+    </nav>
+
+    <main id="conteudo" class="conteudo" tabindex="-1"></main>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
