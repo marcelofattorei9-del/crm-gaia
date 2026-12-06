@@ -15,6 +15,7 @@
   --aviso: #FFD54F;
   --raio: 10px;
   --nav-h: 64px;
+  --topo-h: 80px; /* altura do cabeçalho (logo de 60 px + respiro) */
   font-size: 16px;
 }
 
@@ -41,12 +42,12 @@ p { margin: .35rem 0; }
 .marca strong { color: var(--primaria); }
 .marca { display: inline-flex; align-items: center; gap: .3rem; }
 .logo { display: block; width: auto; }
-.logo-topo { height: 30px; }
+.logo-topo { height: 60px; }
 .logo-login { height: 64px; margin: 0 auto; }
 .marca-crm { font-size: .7rem; border: 1px solid var(--borda); border-radius: 4px; padding: 1px 5px; margin-left: 4px; color: var(--texto); vertical-align: middle; }
 .topo {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between;
-  gap: .5rem; padding: .6rem 1rem; background: var(--fundo); border-bottom: 1px solid var(--borda);
+  gap: .5rem; padding: 0 1rem; height: var(--topo-h); box-sizing: border-box; background: var(--fundo); border-bottom: 1px solid var(--borda);
 }
 .topo-usuario { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 .usuario-nome { color: var(--texto-forte); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45vw; }
@@ -68,7 +69,7 @@ p { margin: .35rem 0; }
 @media (min-width: 900px) {
   .app { display: grid; grid-template-columns: 210px minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 100vh; }
   .topo { grid-column: 1 / -1; }
-  .nav { position: sticky; top: 57px; height: auto; flex-direction: column; justify-content: flex-start; border-top: 0; border-right: 1px solid var(--borda); padding-top: 1rem; align-self: start; min-height: calc(100vh - 57px); }
+  .nav { position: sticky; top: var(--topo-h); height: auto; flex-direction: column; justify-content: flex-start; border-top: 0; border-right: 1px solid var(--borda); padding-top: 1rem; align-self: start; min-height: calc(100vh - var(--topo-h)); }
   .nav a { flex: 0 0 auto; flex-direction: row; justify-content: flex-start; gap: .6rem; padding: .7rem 1.2rem; font-size: .9rem; }
   .nav a[aria-current="page"] { background: var(--superficie); border-left: 3px solid var(--primaria); }
   .conteudo { padding: 1.5rem 2rem 3rem; width: 100%; }
