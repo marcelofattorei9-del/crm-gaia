@@ -39,6 +39,10 @@ p { margin: .35rem 0; }
 /* ---- marca e topo ---- */
 .marca { color: var(--titulo); text-decoration: none; font-size: 1.05rem; letter-spacing: .02em; }
 .marca strong { color: var(--primaria); }
+.marca { display: inline-flex; align-items: center; gap: .3rem; }
+.logo { display: block; width: auto; }
+.logo-topo { height: 30px; }
+.logo-login { height: 64px; margin: 0 auto; }
 .marca-crm { font-size: .7rem; border: 1px solid var(--borda); border-radius: 4px; padding: 1px 5px; margin-left: 4px; color: var(--texto); vertical-align: middle; }
 .topo {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between;
