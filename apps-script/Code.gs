@@ -133,7 +133,16 @@ const ACOES = {
   atualizarLead: function (u, p) { return acaoAtualizarLead_(u, p); },
   criarLeadManual: function (u, p) { return acaoCriarLeadManual_(u, p); },
   // Fase 3 (arquivo Dashboard.gs)
-  dashboard: function (u, p) { return acaoDashboard_(u, p); }
+  dashboard: function (u, p) { return acaoDashboard_(u, p); },
+  // Fase 4 (arquivo Admin.gs) — todas exigem perfil Gestor
+  'admin.dados': function (u) { return acaoAdminDados_(u); },
+  'admin.salvarUsuario': function (u, p) { return acaoAdminSalvarUsuario_(u, p); },
+  'admin.redistribuir': function (u, p) { return acaoAdminRedistribuir_(u, p); },
+  'admin.salvarLista': function (u, p) { return acaoAdminSalvarLista_(u, p); },
+  'admin.salvarObjecoes': function (u, p) { return acaoAdminSalvarObjecoes_(u, p); },
+  'admin.salvarCurso': function (u, p) { return acaoAdminSalvarCurso_(u, p); },
+  'admin.salvarParametro': function (u, p) { return acaoAdminSalvarParametro_(u, p); },
+  'admin.anonimizar': function (u, p) { return acaoAdminAnonimizar_(u, p); }
 };
 
 function rotearCrm_(req) {

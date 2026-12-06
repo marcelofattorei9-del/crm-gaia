@@ -522,6 +522,191 @@ function testesFase3() {
   return msg;
 }
 
+/**
+ * Fase 4 — Administração. Usa só dados de TESTE e devolve listas, objeções e parâmetros ao valor
+ * original no fim. O usuário e o curso de teste criados aqui são removidos da planilha ao final.
+ * O Log (auditoria) guarda tudo o que o teste fez.
+ */
+function testesFase4() {
+  const res = [];
+  const ok = function (nome, cond, detalhe) { res.push((cond ? 'OK    ' : 'FALHOU') + ' — ' + nome + (detalhe ? ' (' + detalhe + ')' : '')); };
+  const falha = function (fn) { try { fn(); return null; } catch (e) { return e; } };
+  const EMAIL_T = 'teste.fase4@exemplo.invalid';
+  const CURSO_T = 'TESTE Curso Fase 4';
+
+  setup();
+  const tl0 = tabela_(ABA.LEADS, LEAD_COLS);
+  if (!tl0.rows.some(function (r) { return val_(tl0, r, 'teste') === 'Sim'; })) seedTeste();
+  const leadsT = function () {
+    const t = tabela_(ABA.LEADS, LEAD_COLS);
+    return t.rows.filter(function (r) { return val_(t, r, 'teste') === 'Sim'; }).map(function (r) { return linhaParaLead_(t, r); });
+  };
+  const donos = [];
+  leadsT().forEach(function (l) { if (l.responsavel && donos.indexOf(l.responsavel) < 0) donos.push(l.responsavel); });
+  const A = { email: donos[0], nome: 'A', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+  const B = { email: donos[1], nome: 'B', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+  const G = { email: 'gestor@teste.invalid', nome: 'G', perfil: PERFIL_GESTOR, ativo: true, cursoRestrito: '' };
+  const nLog = function () { return tabela_(ABA.LOG, LOG_COLS).rows.length; };
+
+  // ---- só o gestor
+  ['admin.dados', 'admin.salvarUsuario', 'admin.redistribuir', 'admin.salvarLista', 'admin.salvarObjecoes',
+    'admin.salvarCurso', 'admin.salvarParametro', 'admin.anonimizar'].forEach(function (a) {
+    const e = falha(function () { ACOES[a](A, {}); });
+    ok('atendente é barrado em ' + a, e && e.code === 403, e && e.message);
+  });
+  const dados = acaoAdminDados_(G);
+  ok('admin.dados traz usuários, cursos, listas, objeções e parâmetros',
+    dados.usuarios.length > 0 && dados.cursos.length > 0 && dados.listas.length === LISTAS_EDITAVEIS.length && dados.parametros.length > 0);
+
+  // ---- usuários
+  try {
+    let e = falha(function () { acaoAdminSalvarUsuario_(G, { novo: true, email: 'invalido', nome: 'X' }); });
+    ok('recusa e-mail inválido', !!e, e && e.message);
+    let L0 = nLog();
+    acaoAdminSalvarUsuario_(G, { novo: true, email: EMAIL_T, nome: 'Teste Fase 4', perfil: PERFIL_ATENDENTE, ativo: true, meta: 3, cursoRestrito: 'Direito' });
+    limparCaches_();
+    let u = buscarUsuario_(EMAIL_T);
+    ok('cadastra usuário (restrito a um curso)', u && u.ativo && u.cursoRestrito === 'Direito' && u.meta === 3);
+    ok('cadastro vai para o Log', nLog() > L0);
+    e = falha(function () { acaoAdminSalvarUsuario_(G, { novo: true, email: EMAIL_T, nome: 'Dup' }); });
+    ok('não cadastra o mesmo e-mail duas vezes', e && /já está cadastrado/.test(e.message), e && e.message);
+    acaoAdminSalvarUsuario_(G, { email: EMAIL_T, nome: 'Teste Fase 4', perfil: PERFIL_ATENDENTE, ativo: false, meta: 3, cursoRestrito: 'Direito' });
+    limparCaches_();
+    u = buscarUsuario_(EMAIL_T);
+    ok('desativa usuário (a linha continua na planilha)', u && !u.ativo);
+    const gestores = lerUsuarios_().filter(function (x) { return x.ativo && x.perfil === PERFIL_GESTOR; });
+    if (gestores.length) {
+      const g = gestores[0];
+      e = falha(function () { acaoAdminSalvarUsuario_(g, { email: g.email, nome: g.nome || 'Gestor', perfil: PERFIL_GESTOR, ativo: false }); });
+      ok('gestor não desativa a própria conta', !!e, e && e.message);
+    }
+  } finally {
+    apagarLinhasOnde_(ABA.USERS, USER_COLS, 'email', function (v) { return String(v).toLowerCase() === EMAIL_T; });
+  }
+
+  // ---- redistribuir
+  const deA = leadsT().filter(function (l) { return l.responsavel === A.email && l.etapa !== ETAPA_NOVO; }).slice(0, 3);
+  const L1 = nLog();
+  const r1 = acaoAdminRedistribuir_(G, { ids: deA.map(function (l) { return l.id; }), para: B.email });
+  let agora = leadsT();
+  const movidos = deA.filter(function (l) {
+    const n = agora.filter(function (x) { return x.id === l.id; })[0];
+    return n && n.responsavel === B.email && Number(n.versao) === Number(l.versao || 0) + 1;
+  });
+  ok('redistribui em lote (responsável e versão)', r1.movidos === deA.length && movidos.length === deA.length, r1.movidos + '/' + deA.length);
+  ok('redistribuição vai para o Log (1 linha por lead)', nLog() - L1 === deA.length);
+  const r2 = acaoAdminRedistribuir_(G, { ids: [deA[0].id], para: '' });
+  ok('lead fora da etapa Novo não volta para a fila', r2.movidos === 0 && r2.ignorados.length === 1);
+  const eInat = falha(function () { acaoAdminRedistribuir_(G, { ids: [deA[0].id], para: EMAIL_T }); });
+  ok('não passa leads para usuário inexistente/inativo', !!eInat);
+  acaoAdminRedistribuir_(G, { ids: deA.map(function (l) { return l.id; }), para: A.email }); // devolve
+
+  // ---- listas
+  const motivos0 = lista_('Motivo da perda').slice();
+  try {
+    acaoAdminSalvarLista_(G, { nome: 'Motivo da perda', valores: motivos0.concat(['TESTE motivo', ' ', 'teste MOTIVO']) });
+    limparCaches_();
+    const m1 = lista_('Motivo da perda');
+    ok('edita lista (ignora vazios e repetidos)', m1.length === motivos0.length + 1 && m1.indexOf('TESTE motivo') >= 0, m1.join(' | '));
+    let e = falha(function () { acaoAdminSalvarLista_(G, { nome: 'Status do funil', valores: ['X'] }); });
+    ok('etapas do funil não são editáveis pela tela', !!e);
+    e = falha(function () { acaoAdminSalvarLista_(G, { nome: 'Canais marketplace', valores: ['Canal Inexistente'] }); });
+    ok('marketplace só aceita canais de origem existentes', !!e, e && e.message);
+  } finally {
+    acaoAdminSalvarLista_(G, { nome: 'Motivo da perda', valores: motivos0 });
+    limparCaches_();
+  }
+  ok('lista restaurada', lista_('Motivo da perda').join('|') === motivos0.join('|'));
+
+  // ---- objeções
+  const obj0 = lerObjecoes_().map(function (o) { return { objecao: o.objecao, curso: o.curso, resposta: o.resposta }; });
+  try {
+    acaoAdminSalvarObjecoes_(G, { itens: obj0.concat([{ objecao: 'TESTE objeção', curso: 'Direito', resposta: 'Resposta de teste' }]) });
+    limparCaches_();
+    const o1 = lerObjecoes_();
+    ok('inclui objeção com resposta sugerida', o1.length === obj0.length + 1 &&
+      o1.some(function (o) { return o.objecao === 'TESTE objeção' && o.curso === 'Direito' && o.resposta === 'Resposta de teste'; }));
+    const e = falha(function () { acaoAdminSalvarObjecoes_(G, { itens: [{ objecao: 'X', curso: 'Curso que não existe' }] }); });
+    ok('recusa objeção com curso inválido', !!e);
+  } finally {
+    acaoAdminSalvarObjecoes_(G, { itens: obj0 });
+    limparCaches_();
+  }
+  ok('objeções restauradas', JSON.stringify(lerObjecoes_()) === JSON.stringify(obj0));
+
+  // ---- parâmetros
+  const sla0 = param_('SLA do 1º contato (horas)', 24);
+  try {
+    acaoAdminSalvarParametro_(G, { nome: 'SLA do 1º contato (horas)', valor: '36' });
+    limparCaches_();
+    ok('edita parâmetro (número)', param_('SLA do 1º contato (horas)', 0) === 36);
+    let e = falha(function () { acaoAdminSalvarParametro_(G, { nome: 'Etapa de início do processo seletivo', valor: 'Etapa inventada' }); });
+    ok('parâmetro de etapa só aceita etapa do funil', !!e);
+    e = falha(function () { acaoAdminSalvarParametro_(G, { nome: 'Regra de comissão', valor: 'c' }); });
+    ok('regra de comissão só aceita a, b ou [PREENCHER]', !!e);
+  } finally {
+    acaoAdminSalvarParametro_(G, { nome: 'SLA do 1º contato (horas)', valor: sla0 });
+    limparCaches_();
+  }
+  ok('parâmetro restaurado', String(param_('SLA do 1º contato (horas)', '')) === String(sla0));
+
+  // ---- cursos
+  try {
+    let e = falha(function () { acaoAdminSalvarCurso_(G, { novo: true, curso: CURSO_T, ingresso: '2/2099', dados: {} }); });
+    ok('ingresso precisa ser Mês/Ano', !!e);
+    acaoAdminSalvarCurso_(G, { novo: true, curso: CURSO_T, ingresso: 'Fev/2099',
+      dados: { ativo: false, vagas: '10', meta: '8', equilibrio: '6', mensalidade: '1.234,50', bolsa: '50', dataLimite: '2099-01-31', edital: '[PREENCHER]' } });
+    limparCaches_();
+    let c = lerCursos_().filter(function (x) { return x.curso === CURSO_T; })[0];
+    ok('cria curso/ingresso (inativo, ingresso como texto)', c && !c.ativo && c.ingresso === 'Fev/2099' && c.meta === 8 && c.mensalidade === 1234.5 && Math.abs(c.bolsa - 0.5) < 1e-9);
+    ok('mantém [PREENCHER] no edital', c && c.edital === '[PREENCHER]');
+    acaoAdminSalvarCurso_(G, { curso: CURSO_T, ingresso: 'Fev/2099', dados: { ativo: true, meta: '9', mensagemWhats: 'Olá! (teste)' } });
+    limparCaches_();
+    c = lerCursos_().filter(function (x) { return x.curso === CURSO_T; })[0];
+    ok('ativa curso e edita meta e mensagem', c && c.ativo && c.meta === 9 && c.mensagemWhats === 'Olá! (teste)' && c.vagas === 10);
+    e = falha(function () { acaoAdminSalvarCurso_(G, { curso: CURSO_T, ingresso: 'Fev/2099', dados: { edital: 'javascript:alert(1)' } }); });
+    ok('link do edital precisa ser https', !!e);
+  } finally {
+    apagarLinhasOnde_(ABA.CURSOS, CURSO_COLS, 'curso', function (v) { return v === CURSO_T; });
+    limparCaches_();
+  }
+
+  // ---- LGPD
+  const alvo = leadsT().filter(function (l) { return l.nome !== ANONIMO; })[0];
+  let e = falha(function () { acaoAdminAnonimizar_(G, { id: alvo.id, motivo: 'teste', confirmacao: 'sim' }); });
+  ok('anonimização exige digitar ANONIMIZAR', !!e);
+  const rA = acaoAdminAnonimizar_(G, { id: alvo.id, motivo: 'teste automático', confirmacao: 'ANONIMIZAR' });
+  const depois = acharLead_(tabela_(ABA.LEADS, LEAD_COLS), alvo.id).lead;
+  ok('anonimiza nome, e-mail, WhatsApp e cidade', depois.nome === ANONIMO && !depois.email && !depois.whatsapp && !depois.cidade);
+  ok('lead continua na planilha com etapa e curso', depois.etapa === alvo.etapa && depois.curso === alvo.curso);
+  const ti = tabela_(ABA.INT, INT_COLS);
+  const anot = ti.rows.filter(function (r) { return String(val_(ti, r, 'lead')) === String(alvo.id) && val_(ti, r, 'anotacao'); });
+  ok('anotações das interações anonimizadas', anot.every(function (r) { return /anonimizada/.test(val_(ti, r, 'anotacao')); }), rA.interacoes + ' anotações');
+  const tlog = tabela_(ABA.LOG, LOG_COLS);
+  const vaza = tlog.rows.some(function (r) {
+    return String(val_(tlog, r, 'lead')) === String(alvo.id) &&
+      [val_(tlog, r, 'antes'), val_(tlog, r, 'depois')].some(function (v) {
+        return (alvo.nome && String(v).indexOf(alvo.nome) >= 0) || (alvo.whatsapp && String(v).indexOf(String(alvo.whatsapp)) >= 0);
+      });
+  });
+  ok('Log do lead não guarda mais nome/WhatsApp', !vaza);
+  e = falha(function () { acaoAdminAnonimizar_(G, { id: alvo.id, motivo: 'de novo', confirmacao: 'ANONIMIZAR' }); });
+  ok('não anonimiza duas vezes', !!e);
+
+  const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
+  const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';
+  Logger.log(msg);
+  return msg;
+}
+
+/** Só para os testes: apaga as linhas criadas por eles (o CRM em si nunca apaga linhas). */
+function apagarLinhasOnde_(aba, spec, chave, cond) {
+  const t = tabela_(aba, spec);
+  for (let i = t.rows.length - 1; i >= 0; i--) if (cond(val_(t, t.rows[i], chave))) t.sh.deleteRow(i + 2);
+  SpreadsheetApp.flush();
+  limparCaches_();
+}
+
 // ---- utilitários de teste
 function rng_(seed) {
   let a = seed >>> 0;
