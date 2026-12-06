@@ -92,6 +92,34 @@ Aba `Usuarios`: uma linha por pessoa — E-mail Google · Nome · Perfil (`Atend
 Meta individual (opcional) · Curso restrito (opcional). O `setup()` já cadastra a conta dona do script como Gestor.
 Na aba `Leads`, a coluna **Responsável** passa a guardar o **e-mail** do atendente (o CRM mostra o nome).
 
+## Fase 3 — Dashboard
+
+### 1. Atualizar o Apps Script
+1. No projeto **CRM Gaia — API**, substitua `Código.gs`, `Setup.gs` e `Testes.gs` pelos arquivos novos (Ctrl+A, Delete, colar)
+   e crie um 5º arquivo, **Dashboard** (**+ > Script**), com [apps-script/Dashboard.gs](apps-script/Dashboard.gs).
+2. Rode **limparTeste** e depois **testesFase3** (ele roda o `setup`, recria os dados de TESTE — agora com leads de
+   marketplace — e confere o dashboard contra contagens feitas direto na planilha). No fim, **limparTeste** de novo.
+3. **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar** (a URL continua a mesma).
+4. No GitHub, **Upload files** com `index.html`, `css/styles.css`, `js/app.js` e `js/views/dashboard.js`.
+
+O `setup()` acrescenta, sem apagar nada:
+- na aba `Listas`, a lista **"Canais marketplace"** (Quero Bolsa, Educa Mais Brasil). Todo canal de origem que **não** estiver
+  nela conta como **Próprio** no dashboard. Para mudar, edite a lista na planilha.
+- na aba `Config`, os parâmetros **"Etapa de início do processo seletivo"** (Inscrito no vestibular), **"Premissa marketplace (%)"** (50)
+  e os valores das duas regras de comissão em discussão: **(a)** R$ 300 por matrícula de canal próprio, se a turma formar, e
+  **(b)** R$ 100 na matrícula.
+
+### 2. Como ler o dashboard
+- **Matrículas × meta:** um cartão por curso e ingresso ativo (aba `Cursos`), com a barra até a meta e um traço branco no
+  ponto de equilíbrio. Conta todas as matrículas daquele curso e ingresso — não depende do período, canal ou atendente.
+  O total da faculdade é a soma dos cartões.
+- **Funil:** calculado pela **etapa máxima atingida**; um lead perdido conta em todas as etapas por onde passou.
+  Com "Todos", aparece um funil por curso e o geral; escolhendo um atendente, o funil dele ao lado da média da equipe.
+- **Comissão:** só "comissão potencial". Enquanto o parâmetro **"Regra de comissão"** da `Config` estiver com `[PREENCHER]`,
+  o dashboard mostra as duas simulações. Depois de aprovada, escreva **a** ou **b** nesse parâmetro.
+- O atendente vê o dashboard travado nele mesmo, com os totais gerais, mas sem a tabela dos colegas (regra aplicada no servidor).
+- Os números são calculados no servidor e guardados por 60 s; o botão **Atualizar** força um novo cálculo.
+
 ## Landing page: enviar o curso
 O formulário atual já envia o campo `curso` (select "Curso de interesse"). Se um dia houver uma página por curso,
 ela precisa enviar o curso num campo oculto (senão o lead chega sem curso e o atendente define na ficha):
@@ -113,6 +141,7 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 | `assumirLead` | `{id}` | atribui um lead "Novo" sem responsável ao usuário; se outro assumiu antes, avisa quem |
 | `atualizarLead` | `{id, versao, campos}` | correções de cadastro (nome, contato, cidade, turno, forma de ingresso, origem, outro curso, observações), com Log |
 | `criarLeadManual` | `{dados, confirmarDuplicado}` | lead de marketplace/balcão/evento; com mesmo WhatsApp ou e-mail devolve `{duplicados}` até ser confirmado |
+| `dashboard` | `{curso?, ingresso?, de?, ate? (aaaa-mm-dd), atendente?, canal?, tipoCanal?, formaIngresso?, semCache?}` | indicadores agregados (sem dados pessoais); cache de 60 s; atendente sempre travado em si mesmo |
 | `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
 
 ## Segurança e LGPD

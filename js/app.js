@@ -7,12 +7,14 @@ import * as fila from './views/fila.js';
 import * as ficha from './views/ficha.js';
 import * as novoLead from './views/novo-lead.js';
 import * as funil from './views/funil.js';
+import * as dashboard from './views/dashboard.js';
 
 const ROTAS = {
   fila: fila.render,
   lead: ficha.render,
   novo: novoLead.render,
-  funil: funil.render
+  funil: funil.render,
+  dashboard: dashboard.render
 };
 
 function lerRota() {

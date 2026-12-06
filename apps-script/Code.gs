@@ -14,7 +14,7 @@
  *
  * Nada de dado pessoal ou segredo fica neste arquivo: ele pode ir para um repositório público.
  *
- * Funções para rodar no editor: setup(), seedTeste(), limparTeste(), testesFase1().
+ * Funções para rodar no editor: setup(), seedTeste(), limparTeste(), testesFase1(), testesFase2(), testesFase3().
  */
 
 // ============================================================================
@@ -86,7 +86,12 @@ const CONFIG_PARAMS = [
   ['Limite de tentativas sem resposta', 5],
   ['Etapa a partir da qual o curso é obrigatório', 'Interessado'],
   ['Regra de comissão', '[PREENCHER: regra aprovada (a) ou (b)]'],
-  ['Comissão igual nos dois cursos?', '[PREENCHER]']
+  ['Comissão igual nos dois cursos?', '[PREENCHER]'],
+  // Fase 3 (dashboard) — valores tirados das regras em discussão no documento do projeto
+  ['Etapa de início do processo seletivo', 'Inscrito no vestibular'],
+  ['Premissa marketplace (%)', 50],
+  ['Comissão (a): valor por matrícula de canal próprio (R$)', 300],
+  ['Comissão (b): valor na matrícula (R$)', 100]
 ];
 
 // ============================================================================
@@ -126,7 +131,9 @@ const ACOES = {
   // Fase 2 (arquivo Atendimento.gs)
   assumirLead: function (u, p) { return acaoAssumirLead_(u, p); },
   atualizarLead: function (u, p) { return acaoAtualizarLead_(u, p); },
-  criarLeadManual: function (u, p) { return acaoCriarLeadManual_(u, p); }
+  criarLeadManual: function (u, p) { return acaoCriarLeadManual_(u, p); },
+  // Fase 3 (arquivo Dashboard.gs)
+  dashboard: function (u, p) { return acaoDashboard_(u, p); }
 };
 
 function rotearCrm_(req) {

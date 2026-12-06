@@ -185,7 +185,9 @@ const LISTAS_INICIAIS = {
     'Agendou visita ou entrevista', 'Inscreveu-se no processo seletivo', 'Matriculou', 'Desistiu'],
   'Temperaturas': ['Quente', 'Morno', 'Frio'],
   // canais de leads cadastrados à mão (os da landing page ficam em Config > "Como conheceu")
-  'Canais de origem do CRM': ['Quero Bolsa', 'Educa Mais Brasil', 'Balcão', 'Evento']
+  'Canais de origem do CRM': ['Quero Bolsa', 'Educa Mais Brasil', 'Balcão', 'Evento'],
+  // canais de origem contados como "Marketplace" no dashboard; os demais contam como "Próprio"
+  'Canais marketplace': ['Quero Bolsa', 'Educa Mais Brasil']
 };
 const OBJECOES_INICIAIS = [
   ['Ambos', ['Preço da mensalidade', 'Dúvida sobre a bolsa/edital', 'Horário das aulas', 'Distância/transporte',

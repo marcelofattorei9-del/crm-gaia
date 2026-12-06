@@ -27,7 +27,7 @@ function seedTeste() {
   if (!atendentes.length) atendentes = ATENDENTES_FICTICIOS;
 
   const canais = lista_('Canais do contato');
-  const origens = lista_('Como conheceu');
+  const origens = canaisOrigem_(); // inclui os canais do CRM (marketplaces, Balcão, Evento)
   const formas = lista_('Forma de ingresso');
   const motivos = lista_('Motivo da perda');
   const temps = lista_('Temperaturas');
@@ -417,6 +417,104 @@ function testesFase2() {
   const L = acaoListas_(G);
   ok('listas trazem canais do CRM (Quero Bolsa, Balcão...)', L.canaisOrigem.indexOf('Quero Bolsa') >= 0 && L.canaisOrigem.indexOf('Instagram') >= 0);
   ok('cursos trazem turno', L.cursos.every(function (c) { return c.turno; }));
+
+  const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
+  const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Fase 3 — confere o dashboard contra contagens feitas direto na planilha (sem usar o código do dashboard).
+ */
+function testesFase3() {
+  const res = [];
+  const ok = function (nome, cond, detalhe) { res.push((cond ? 'OK    ' : 'FALHOU') + ' — ' + nome + (detalhe ? ' (' + detalhe + ')' : '')); };
+
+  setup();
+  const tl0 = tabela_(ABA.LEADS, LEAD_COLS);
+  if (!tl0.rows.some(function (r) { return val_(tl0, r, 'teste') === 'Sim'; })) seedTeste();
+  const ctx = contexto_();
+  const etapasF = ctx.etapas.filter(function (e) { return e !== ETAPA_PERDA; });
+  const G = { email: 'gestor@teste.invalid', nome: 'G', perfil: PERFIL_GESTOR, ativo: true, cursoRestrito: '' };
+
+  // ---- contagem manual, linha a linha da aba Leads
+  const tl = tabela_(ABA.LEADS, LEAD_COLS);
+  const manual = tl.rows.filter(function (r) { return val_(tl, r, 'id'); }).map(function (r) {
+    const etapa = String(val_(tl, r, 'etapa'));
+    let max = String(val_(tl, r, 'etapaMax')) || (etapa !== ETAPA_PERDA ? etapa : ETAPA_NOVO);
+    let i = etapasF.indexOf(max);
+    if (etapasF.indexOf(etapa) > i) i = etapasF.indexOf(etapa);
+    return { curso: String(val_(tl, r, 'curso')), ingresso: ingressoTxt_(val_(tl, r, 'ingresso')), etapa: etapa,
+      resp: String(val_(tl, r, 'responsavel')).toLowerCase(), alc: Math.max(0, i) };
+  });
+  const funilManual = function (lista) {
+    return etapasF.map(function (e, i) { return lista.filter(function (l) { return l.alc >= i; }).length; });
+  };
+
+  const d = acaoDashboard_(G, { semCache: true });
+  const geral = d.funis.filter(function (f) { return f.rotulo === 'Geral'; })[0];
+  const esperado = funilManual(manual);
+  ok('funil geral bate com a contagem manual', geral && geral.etapas.every(function (e, i) { return e.n === esperado[i]; }),
+    esperado.join('/') + ' × ' + (geral ? geral.etapas.map(function (e) { return e.n; }).join('/') : '-'));
+  ok('funil começa com todos os leads (Novo = total)', geral && geral.etapas[0].n === manual.length);
+  ok('funil por etapa máxima: perdidos contam nas etapas por onde passaram',
+    manual.filter(function (l) { return l.etapa === ETAPA_PERDA && l.alc > 0; }).length === 0 || geral.etapas[1].n >
+      manual.filter(function (l) { return etapasF.indexOf(l.etapa) >= 1; }).length);
+  ok('com "Todos", há um funil por curso + o geral', d.funis.length >= 2);
+
+  // ---- atendente
+  const donos = [];
+  manual.forEach(function (l) { if (l.resp && donos.indexOf(l.resp) < 0) donos.push(l.resp); });
+  const A = { email: donos[0], nome: 'A', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+  const dg = acaoDashboard_(G, { atendente: A.email, semCache: true });
+  const espA = funilManual(manual.filter(function (l) { return l.resp === A.email; }));
+  ok('funil de um atendente bate com a contagem manual', dg.funis[0].etapas.every(function (e, i) { return e.n === espA[i]; }),
+    espA.join('/') + ' × ' + dg.funis[0].etapas.map(function (e) { return e.n; }).join('/'));
+  ok('funil do atendente vem ao lado da média da equipe', dg.funis.length === 2 && /Média da equipe/.test(dg.funis[1].rotulo));
+
+  const da = acaoDashboard_(A, { atendente: donos[1] || 'outro@teste.invalid', semCache: true });
+  ok('atendente fica travado nele mesmo (servidor ignora outro atendente)', da.filtros.atendente === A.email);
+  ok('atendente não recebe a tabela dos colegas', da.tabela === null);
+  ok('atendente recebe os totais gerais', da.kpis.geral.leads === manual.length);
+
+  // ---- matriculados × meta por curso e ingresso
+  const cartoesOk = d.cartoes.every(function (c) {
+    const n = manual.filter(function (l) { return l.etapa === ETAPA_GANHO && l.curso === c.curso && l.ingresso === c.ingresso; }).length;
+    return n === c.matriculados;
+  });
+  ok('matriculados por curso e ingresso batem com a planilha', cartoesOk && d.cartoes.length > 0,
+    d.cartoes.map(function (c) { return c.curso + ' ' + c.ingresso + ': ' + c.matriculados; }).join('; '));
+  ok('total da faculdade = soma dos cursos', d.totalFaculdade.matriculados ===
+    d.cartoes.reduce(function (s, c) { return s + c.matriculados; }, 0));
+  ok('[PREENCHER] não vira número (meta/equilíbrio)', d.cartoes.every(function (c) {
+    return c.equilibrio === null ? /PREENCHER|^$/.test(c.equilibrioTxt) : typeof c.equilibrio === 'number';
+  }));
+
+  // ---- filtro de curso
+  const dd = acaoDashboard_(G, { curso: 'Direito', semCache: true });
+  ok('filtro de curso: só Direito', dd.kpis.geral.leads === manual.filter(function (l) { return l.curso === 'Direito'; }).length &&
+    dd.funis.length === 1 && dd.funis[0].rotulo === 'Direito');
+
+  // ---- consistência das seções
+  ok('origem: Próprio + Marketplace = total de leads', d.origem.porTipo[0].leads + d.origem.porTipo[1].leads === d.kpis.geral.leads);
+  ok('existem leads de marketplace na massa de teste', d.origem.porTipo[1].leads > 0);
+  const somaEvol = d.evolucao.leads.reduce(function (s, c) { return s + c.valores.reduce(function (a, b) { return a + b; }, 0); }, 0);
+  ok('evolução diária soma o total de leads', somaEvol === d.kpis.geral.leads, somaEvol + ' × ' + d.kpis.geral.leads);
+  ok('objeções: % entre 0 e 100', d.objecoes.geral.every(function (o) { return o.pct > 0 && o.pct <= 1; }) && d.objecoes.geral.length > 0);
+  ok('motivos de perda somam os perdidos', d.motivosPerda.reduce(function (s, m) { return s + m.n; }, 0) === d.kpis.geral.perdidos);
+  ok('tabela por atendente soma os leads atribuídos', d.tabela.reduce(function (s, l) { return s + l.atribuidos; }, 0) === d.kpis.geral.leads);
+  ok('comissão: sem regra aprovada, mostra as duas simulações', d.comissao.aprovada || (d.comissao.itens.length > 0 &&
+    d.comissao.itens.every(function (i) { return 'regraA' in i && 'regraB' in i; })));
+
+  // ---- privacidade e desempenho
+  const txt = JSON.stringify(d);
+  ok('dashboard não leva dados pessoais de leads', !/exemplo\.invalid|90000-|TESTE [A-Z]/.test(txt));
+  const t0 = Date.now();
+  const c2 = acaoDashboard_(G, {});
+  const c3 = acaoDashboard_(G, {});
+  ok('2ª chamada vem do cache de 60 s', c3.doCache === true, (Date.now() - t0) + ' ms');
+  ok('dashboard calculado em menos de 6 s', d.ms < 6000, d.ms + ' ms');
 
   const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
   const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';
