@@ -60,7 +60,7 @@ function blocos(lista) {
   return b;
 }
 
-function cartao(x, l, opcoesCartao = {}) {
+export function cartao(x, l, opcoesCartao = {}) {
   const f = x.flags;
   let linha2 = '';
   if (f.semContato || (!x.responsavel && x.etapa === 'Novo')) {
@@ -87,7 +87,7 @@ function secao(id, titulo, itens, l, classe, vazio, opc) {
   </section>`;
 }
 
-function barraCurso(l) {
+export function barraCurso(l) {
   const atual = store.filtroCurso();
   const cursos = ['Todos'].concat(store.cursosDoFiltro(l));
   return `<div class="segmentado" role="radiogroup" aria-label="Filtrar por curso">
