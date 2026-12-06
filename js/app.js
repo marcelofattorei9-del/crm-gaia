@@ -8,13 +8,17 @@ import * as ficha from './views/ficha.js';
 import * as novoLead from './views/novo-lead.js';
 import * as funil from './views/funil.js';
 import * as dashboard from './views/dashboard.js';
+import * as agenda from './views/agenda.js';
+import * as admin from './views/admin.js';
 
 const ROTAS = {
   fila: fila.render,
   lead: ficha.render,
   novo: novoLead.render,
   funil: funil.render,
-  dashboard: dashboard.render
+  dashboard: dashboard.render,
+  agenda: agenda.render,
+  admin: admin.render
 };
 
 function lerRota() {
@@ -63,6 +67,7 @@ async function inicio() {
   document.getElementById('usuario-nome').innerHTML =
     esc(me.nome && !/^\[PREENCHER/.test(me.nome) ? me.nome : me.email) +
     (me.perfil === 'Gestor' ? ' <span class="perfil">Gestor</span>' : '');
+  if (me.perfil === 'Gestor') document.querySelectorAll('[data-so-gestor]').forEach((el) => { el.hidden = false; });
   document.getElementById('app').hidden = false;
   window.addEventListener('hashchange', navegar);
   await store.listas().catch(() => null); // aquece o cache; cada tela trata o erro
