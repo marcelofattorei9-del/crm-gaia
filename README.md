@@ -3,9 +3,8 @@
 Sistema web para a equipe de atendimento acompanhar os leads de **Direito** e **Naturologia Aplicada**.
 Os dados ficam só na planilha Google **"CRM Captação 2027/1 – Faculdade Gaia"**; este repositório tem apenas código.
 
-> **Situação:** Fase 1 (back-end) validada. Fase 2 (telas de atendimento: login, Minha fila, Ficha do lead,
-> Novo lead e Funil) entregue; falta publicar e testar com login real. Dashboard (Fase 3), Agenda e
-> Administração (Fase 4) ainda não existem.
+> **Situação:** Fases 1 (back-end), 2 (atendimento), 3 (dashboard) validadas e publicadas. Fase 4 (Agenda, Administração,
+> revisão de acessibilidade) entregue para validação.
 > O roteiro completo está em [docs/PROMPT-CRM.md](docs/PROMPT-CRM.md).
 
 ## Como as peças se ligam
@@ -120,6 +119,55 @@ O `setup()` acrescenta, sem apagar nada:
 - O atendente vê o dashboard travado nele mesmo, com os totais gerais, mas sem a tabela dos colegas (regra aplicada no servidor).
 - Os números são calculados no servidor e guardados por 60 s; o botão **Atualizar** força um novo cálculo.
 
+## Fase 4 — Agenda e Administração
+
+### 1. Atualizar o Apps Script
+1. No projeto **CRM Gaia — API**, substitua `Código.gs` e `Testes.gs` pelos arquivos novos (Ctrl+A, Delete, colar)
+   e crie um 6º arquivo, **Admin** (**+ > Script**), com [apps-script/Admin.gs](apps-script/Admin.gs).
+2. Rode **testesFase4**. Ele usa só os leads de TESTE (cria-os se não houver), mexe nas listas, objeções e parâmetros e
+   **devolve tudo ao valor original no fim**; o usuário e o curso de teste que ele cria são apagados ao final. Tudo o que o teste
+   fez fica no `Log`. Depois rode **limparTeste**.
+3. **Implantar > Gerenciar implantações > lápis > Nova versão > Implantar** (a URL continua a mesma).
+4. No GitHub, **Upload files** com `index.html`, `css/styles.css`, `js/app.js` e, na pasta `js/views`,
+   `agenda.js`, `admin.js` e `fila.js`.
+
+### 2. Agenda (todos)
+Lista as **próximas ações agendadas**, dia a dia, com as **atrasadas** no topo e, no fim, os leads em andamento **sem
+próxima ação** (para ninguém ficar esquecido). Filtros: curso, período (7, 14, 30 dias ou tudo) e, para o gestor, responsável.
+O atendente vê só os próprios leads.
+
+### 3. Administração (só o gestor)
+O item **Administração** só aparece no menu do gestor, e o servidor recusa essas ações para qualquer outro perfil.
+Toda alteração vai para o `Log` (quem, quando, antes → depois).
+
+| Seção | O que dá para fazer |
+|---|---|
+| Usuários | cadastrar, editar nome/perfil/meta, restringir um atendente a um curso, **desativar** (ninguém é apagado; o gestor não consegue desativar a si mesmo e o CRM nunca fica sem gestor ativo) |
+| Redistribuir leads | filtrar por responsável, curso e etapa, marcar um ou vários leads e passá-los a outro atendente (ou devolver à fila, só leads "Novo") |
+| Cursos e ingressos | ativar/desativar, vagas, meta, ponto de equilíbrio, data-limite, mensalidade, bolsa, formas de ingresso, edital, turno, **mensagem padrão de WhatsApp**; criar um novo ingresso. O nome do curso e o ingresso de uma linha existente não mudam |
+| Listas | motivos de perda, canais de origem do CRM, canais marketplace. Etapas do funil, turnos, formas de ingresso e "Como conheceu" (usada pela landing page) continuam só na planilha |
+| Objeções | incluir, remover e editar objeções e as **respostas sugeridas** (por curso ou "Ambos") |
+| Parâmetros | valores da tabela "Parâmetro \| Valor" da `Config` (SLA, limite de tentativas, regra de comissão etc.) |
+| Exclusão LGPD | atende ao pedido do titular **anonimizando** o lead (veja abaixo) |
+
+Campos marcados **[PREENCHER]** aguardam a direção: deixe como estão até ter o dado oficial.
+
+### 4. Pedido de exclusão de dados (LGPD)
+Em **Administração > Exclusão LGPD**, busque o lead, informe o motivo/protocolo do pedido e digite `ANONIMIZAR`. O CRM:
+- troca o nome por "Anonimizado (LGPD)" e apaga e-mail, WhatsApp e cidade; as observações viram uma nota com a data;
+- substitui as anotações das interações desse lead e os valores de campos pessoais registrados no `Log`;
+- mantém etapa, curso, origem e datas, para os números do dashboard não mudarem;
+- registra no `Log` quem anonimizou, quando e o motivo. **Não há como desfazer.**
+
+A linha da landing page na aba `Leads` é a mesma linha, então os dados somem da planilha toda. Se houver cópias fora
+dela (e-mails, exportações, planilhas pessoais), apague-as também.
+
+### 5. Acessibilidade (revisão da Fase 4)
+- Todas as telas funcionam em 360 px de largura, sem rolagem lateral (tabelas largas rolam dentro do próprio quadro).
+- Navegação por teclado: link "Pular para o conteúdo", foco sempre visível, abas da Administração com setas ←/→, Home e End.
+- Contraste AA conferido por varredura automática em todas as telas; status e alertas usam ícone + texto, não só cor.
+- Campos com rótulo; mensagens de erro e confirmação em `toast` anunciado por leitor de tela.
+
 ## Landing page: enviar o curso
 O formulário atual já envia o campo `curso` (select "Curso de interesse"). Se um dia houver uma página por curso,
 ela precisa enviar o curso num campo oculto (senão o lead chega sem curso e o atendente define na ficha):
@@ -128,7 +176,7 @@ ela precisa enviar o curso num campo oculto (senão o lead chega sem curso e o a
 <input type="hidden" name="curso" value="Naturologia Aplicada">
 ```
 
-## API (para as próximas fases)
+## API
 `POST` na URL `/exec`, `Content-Type: text/plain`, corpo `{"action": "...", "token": "<ID token Google>", "payload": {...}}`.
 Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "code": 4xx/5xx}`.
 
@@ -142,6 +190,14 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 | `atualizarLead` | `{id, versao, campos}` | correções de cadastro (nome, contato, cidade, turno, forma de ingresso, origem, outro curso, observações), com Log |
 | `criarLeadManual` | `{dados, confirmarDuplicado}` | lead de marketplace/balcão/evento; com mesmo WhatsApp ou e-mail devolve `{duplicados}` até ser confirmado |
 | `dashboard` | `{curso?, ingresso?, de?, ate? (aaaa-mm-dd), atendente?, canal?, tipoCanal?, formaIngresso?, semCache?}` | indicadores agregados (sem dados pessoais); cache de 60 s; atendente sempre travado em si mesmo |
+| `admin.dados` | — | **(gestor)** usuários, cursos (aba Cursos), listas editáveis, objeções e parâmetros |
+| `admin.salvarUsuario` | `{novo?, email, nome, perfil, ativo, meta, cursoRestrito}` | **(gestor)** cadastra/edita/desativa usuário |
+| `admin.redistribuir` | `{ids[], para}` | **(gestor)** troca o responsável (até 300 por vez; `para: ''` devolve "Novo" à fila); devolve `{movidos, ignorados}` |
+| `admin.salvarLista` | `{nome, valores[]}` | **(gestor)** Motivo da perda, Canais de origem do CRM, Canais marketplace |
+| `admin.salvarObjecoes` | `{itens: [{objecao, curso, resposta}]}` | **(gestor)** regrava a lista de objeções |
+| `admin.salvarCurso` | `{novo?, curso, ingresso, dados}` | **(gestor)** cria ou edita uma linha da aba Cursos |
+| `admin.salvarParametro` | `{nome, valor}` | **(gestor)** altera um parâmetro da Config |
+| `admin.anonimizar` | `{id, motivo, confirmacao: "ANONIMIZAR"}` | **(gestor)** pedido LGPD: anonimiza o lead, as anotações e o Log |
 | `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
 
 ## Segurança e LGPD
