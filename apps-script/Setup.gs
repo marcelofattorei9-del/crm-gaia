@@ -31,6 +31,13 @@ function setup() {
   corrigirIngressos_(rel);
   preencherTurnoCursos_(rel);
 
+  // ---- Fase 5: financeiro e desistência
+  limparCaches_();
+  garantirEtapaDesistente_(rel);
+  garantirAba_(ABA_FIN, specCabecalhos_(FIN_COLS), rel);
+  garantirAba_(ABA_REGRAS_DEV, specCabecalhos_(REGRA_DEV_COLS), rel);
+  semearFinanceiro_(rel);
+
   limparCaches_();
   SpreadsheetApp.flush();
   const msg = rel.length ? rel.join('\n') : 'Nada a fazer: a planilha já está no formato do CRM.';
@@ -119,7 +126,7 @@ function preencherVaziosLeads_(rel) {
     if (val_(t, r, 'versao') === '') v.versao = 1;
     if (val_(t, r, 'etapaMax') === '') {
       const e = val_(t, r, 'etapa') || ETAPA_NOVO;
-      v.etapaMax = e === ETAPA_PERDA || etapas.indexOf(e) < 0 ? ETAPA_NOVO : e;
+      v.etapaMax = etapaNegativa_(e) || etapas.indexOf(e) < 0 ? ETAPA_NOVO : e;
     }
     if (val_(t, r, 'dataEtapa') === '' && val_(t, r, 'dataHora') instanceof Date) v.dataEtapa = val_(t, r, 'dataHora');
     if (val_(t, r, 'tentativas') === '') v.tentativas = 0;
@@ -187,7 +194,10 @@ const LISTAS_INICIAIS = {
   // canais de leads cadastrados à mão (os da landing page ficam em Config > "Como conheceu")
   'Canais de origem do CRM': ['Quero Bolsa', 'Educa Mais Brasil', 'Balcão', 'Evento'],
   // canais de origem contados como "Marketplace" no dashboard; os demais contam como "Próprio"
-  'Canais marketplace': ['Quero Bolsa', 'Educa Mais Brasil']
+  'Canais marketplace': ['Quero Bolsa', 'Educa Mais Brasil'],
+  // exigido quando o aluno passa para "Desistente" (editável em Administração > Listas)
+  'Motivo da desistência': ['Questões financeiras', 'Mudança de cidade', 'Incompatibilidade de horário / trabalho',
+    'Optou por outra instituição', 'Motivos pessoais ou de saúde', 'Não se identificou com o curso', 'Outro']
 };
 const OBJECOES_INICIAIS = [
   ['Ambos', ['Preço da mensalidade', 'Dúvida sobre a bolsa/edital', 'Horário das aulas', 'Distância/transporte',
@@ -224,6 +234,48 @@ function semearListas_(rel) {
     rel.push('Listas: objeções iniciais criadas (coluna "Resposta sugerida" a preencher pelo gestor)');
   }
   if (sh.getFrozenRows() < 1) sh.setFrozenRows(1);
+}
+
+/** Acrescenta "Desistente" na lista de etapas, logo depois de "Matriculado" (antes de "Perdido"). */
+function garantirEtapaDesistente_(rel) {
+  const local = acharColunaLista_('Status do funil');
+  if (!local) { rel.push('ATENÇÃO: lista "Status do funil" não encontrada'); return; }
+  const etapas = lista_('Status do funil');
+  if (etapas.indexOf(ETAPA_DESISTENTE) >= 0) return;
+  const i = etapas.indexOf(ETAPA_GANHO);
+  if (i < 0) { rel.push('ATENÇÃO: "Matriculado" não está na lista de etapas; "Desistente" não foi incluída'); return; }
+  const nova = etapas.slice(0, i + 1).concat([ETAPA_DESISTENTE]).concat(etapas.slice(i + 1));
+  local.sh.getRange(2, local.col + 1, nova.length, 1).setValues(nova.map(function (e) { return [e]; }));
+  limparCaches_();
+  rel.push('Etapas: "' + ETAPA_DESISTENTE + '" incluída depois de "' + ETAPA_GANHO + '"');
+}
+
+/** Formatos e validações das abas do financeiro; regra de devolução inicial = [PREENCHER]. */
+function semearFinanceiro_(rel) {
+  const tl = tabela_(ABA.LEADS, LEAD_COLS);
+  if (tl.col.valorMatricula >= 0) tl.sh.getRange(2, tl.col.valorMatricula + 1, tl.sh.getMaxRows() - 1, 1).setNumberFormat('"R$" #,##0.00');
+  if (tl.col.dataDesistencia >= 0) tl.sh.getRange(2, tl.col.dataDesistencia + 1, tl.sh.getMaxRows() - 1, 1).setNumberFormat('dd/mm/yyyy');
+
+  const tf = tabela_(ABA_FIN, FIN_COLS);
+  if (tf.col.situacao < 0 || tf.col.tipo < 0 || tf.col.ingresso < 0) return;
+  const n = Math.max(500, tf.sh.getMaxRows() - 1);
+  if (tf.sh.getMaxRows() < n + 1) tf.sh.insertRowsAfter(tf.sh.getMaxRows(), n + 1 - tf.sh.getMaxRows());
+  tf.sh.getRange(2, tf.col.situacao + 1, n, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList(SITUACOES_FIN, true).build());
+  tf.sh.getRange(2, tf.col.tipo + 1, n, 1).setDataValidation(
+    SpreadsheetApp.newDataValidation().requireValueInList([TIPO_COMISSAO, TIPO_DEVOLUCAO], true).build());
+  tf.sh.getRange(2, tf.col.ingresso + 1, n, 1).setNumberFormat('@');
+  formatarFinanceiro_(tf, 2, n);
+  if (tf.sh.getFrozenRows() < 1) tf.sh.setFrozenRows(1);
+
+  const tr = tabela_(ABA_REGRAS_DEV, REGRA_DEV_COLS);
+  if (tr.sh.getFrozenRows() < 1) tr.sh.setFrozenRows(1);
+  if (!tr.rows.some(function (r) { return r.some(function (c) { return String(c).trim(); }); })) {
+    tr.sh.getRange(2, tr.col.ingresso + 1, 50, 1).setNumberFormat('@');
+    escreverLinha_(tr, 2, { curso: TODOS, ingresso: TODOS, ate: '[PREENCHER]', pct: '[PREENCHER]',
+      obs: '[PREENCHER: datas e % de devolução definidos no edital]' });
+    rel.push('Regras de devolução: aba criada com [PREENCHER] (preencha pela Administração > Financeiro)');
+  }
 }
 
 function semearParametros_(rel) {

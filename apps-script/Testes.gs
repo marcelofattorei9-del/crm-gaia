@@ -13,8 +13,10 @@ function seedTeste() {
   if (tl.rows.some(function (r) { return val_(tl, r, 'teste') === 'Sim'; })) {
     throw new Error('Já existem dados de TESTE. Rode limparTeste() antes.');
   }
-  const etapas = ctx.etapas;
+  // "Desistente" não entra na massa de teste (é testada à parte em testesFase5)
+  const etapas = ctx.etapas.filter(function (e) { return e !== ETAPA_DESISTENTE; });
   const iPerda = etapas.indexOf(ETAPA_PERDA), iGanho = etapas.indexOf(ETAPA_GANHO);
+  const comPagamento = etapasComPagamento_(etapas);
   if (iPerda < 0 || iGanho < 0 || etapas[0] !== ETAPA_NOVO) {
     throw new Error('A lista "Status do funil" precisa começar em Novo e conter Matriculado e Perdido.');
   }
@@ -155,6 +157,7 @@ function seedTeste() {
     }
     lead.etapa = etapa;
     lead.etapaMax = etapas[max];
+    if (comPagamento.indexOf(etapa) >= 0) lead.valorMatricula = 500 + 10 * sorteia(0, 20); // valor fictício
     leads.push(lead);
   });
 
@@ -168,13 +171,15 @@ function seedTeste() {
   return msg;
 }
 
-/** Remove de Leads e Interacoes todas as linhas com Teste = Sim. O Log (auditoria) é mantido. */
+/** Remove de Leads, Interacoes e Financeiro todas as linhas com Teste = Sim. O Log (auditoria) é mantido. */
 function limparTeste() {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const total = [ABA.LEADS, ABA.INT].map(function (aba) {
-      const t = tabela_(aba, aba === ABA.LEADS ? LEAD_COLS : INT_COLS);
+    const specs = {};
+    specs[ABA.LEADS] = LEAD_COLS; specs[ABA.INT] = INT_COLS; specs[ABA_FIN] = FIN_COLS;
+    const total = [ABA.LEADS, ABA.INT, ABA_FIN].filter(function (aba) { return ss_().getSheetByName(aba); }).map(function (aba) {
+      const t = tabela_(aba, specs[aba]);
       if (t.col.teste < 0) return aba + ': 0';
       const linhas = [];
       t.rows.forEach(function (r, i) { if (val_(t, r, 'teste') === 'Sim') linhas.push(i + 2); });
@@ -436,14 +441,14 @@ function testesFase3() {
   const tl0 = tabela_(ABA.LEADS, LEAD_COLS);
   if (!tl0.rows.some(function (r) { return val_(tl0, r, 'teste') === 'Sim'; })) seedTeste();
   const ctx = contexto_();
-  const etapasF = ctx.etapas.filter(function (e) { return e !== ETAPA_PERDA; });
+  const etapasF = ctx.etapas.filter(function (e) { return e !== ETAPA_PERDA && e !== ETAPA_DESISTENTE; });
   const G = { email: 'gestor@teste.invalid', nome: 'G', perfil: PERFIL_GESTOR, ativo: true, cursoRestrito: '' };
 
   // ---- contagem manual, linha a linha da aba Leads
   const tl = tabela_(ABA.LEADS, LEAD_COLS);
   const manual = tl.rows.filter(function (r) { return val_(tl, r, 'id'); }).map(function (r) {
     const etapa = String(val_(tl, r, 'etapa'));
-    let max = String(val_(tl, r, 'etapaMax')) || (etapa !== ETAPA_PERDA ? etapa : ETAPA_NOVO);
+    let max = String(val_(tl, r, 'etapaMax')) || (etapa !== ETAPA_PERDA && etapa !== ETAPA_DESISTENTE ? etapa : ETAPA_NOVO);
     let i = etapasF.indexOf(max);
     if (etapasF.indexOf(etapa) > i) i = etapasF.indexOf(etapa);
     return { curso: String(val_(tl, r, 'curso')), ingresso: ingressoTxt_(val_(tl, r, 'ingresso')), etapa: etapa,
@@ -693,6 +698,184 @@ function testesFase4() {
   ok('Log do lead não guarda mais nome/WhatsApp', !vaza);
   e = falha(function () { acaoAdminAnonimizar_(G, { id: alvo.id, motivo: 'de novo', confirmacao: 'ANONIMIZAR' }); });
   ok('não anonimiza duas vezes', !!e);
+
+  const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
+  const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Fase 5 — Desistente, valor da matrícula, comissões e devoluções. Usa só dados de TESTE.
+ * As regras de devolução voltam ao que eram no fim; os lançamentos de teste saem com limparTeste().
+ */
+function testesFase5() {
+  const res = [];
+  const ok = function (nome, cond, detalhe) { res.push((cond ? 'OK    ' : 'FALHOU') + ' — ' + nome + (detalhe ? ' (' + detalhe + ')' : '')); };
+  const falha = function (fn) { try { fn(); return null; } catch (e) { return e; } };
+  const amanha = new Date(Date.now() + 86400000).toISOString();
+  const diaMais = function (n) { return Utilities.formatDate(new Date(Date.now() + n * 86400000), TZ, 'yyyy-MM-dd'); };
+
+  setup();
+  const tl0 = tabela_(ABA.LEADS, LEAD_COLS);
+  if (!tl0.rows.some(function (r) { return val_(tl0, r, 'teste') === 'Sim'; })) seedTeste();
+  limparCaches_();
+  const ctx = contexto_();
+  const G = { email: 'gestor@teste.invalid', nome: 'G', perfil: PERFIL_GESTOR, ativo: true, cursoRestrito: '' };
+  const leadsT = function () {
+    const t = tabela_(ABA.LEADS, LEAD_COLS);
+    return t.rows.filter(function (r) { return val_(t, r, 'teste') === 'Sim'; }).map(function (r) { return linhaParaLead_(t, r); });
+  };
+  const lead = function (id) { return acharLead_(tabela_(ABA.LEADS, LEAD_COLS), id).lead; };
+  const registrar = function (id, extra) {
+    const l = acaoObterLead_(G, { id: id }).lead;
+    const p = { id: id, versao: l.versao, canal: 'WhatsApp', resultado: 'Conversou', anotacao: 'Teste automático fase 5',
+      novaEtapa: l.etapa, proximaAcao: 'Retornar (TESTE)', proximaData: amanha };
+    Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+    return acaoRegistrarInteracao_(G, p);
+  };
+  const desistir = function (id, extra) {
+    const p = { novaEtapa: ETAPA_DESISTENTE, motivoDesistencia: lista_('Motivo da desistência')[0],
+      dataDesistencia: new Date().toISOString(), proximaAcao: '', proximaData: '' };
+    Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+    return registrar(id, p);
+  };
+
+  // ---- estrutura
+  const iG = ctx.etapas.indexOf(ETAPA_GANHO), iD = ctx.etapas.indexOf(ETAPA_DESISTENTE), iP = ctx.etapas.indexOf(ETAPA_PERDA);
+  ok('etapa "Desistente" logo depois de "Matriculado" e antes de "Perdido"', iD === iG + 1 && iP > iD, ctx.etapas.join(' > '));
+  ok('lista "Motivo da desistência" existe', lista_('Motivo da desistência').length > 0);
+  ok('abas Financeiro e Regras de devolução existem', !!ss_().getSheetByName(ABA_FIN) && !!ss_().getSheetByName(ABA_REGRAS_DEV));
+  const A = { email: leadsT().filter(function (l) { return l.responsavel; })[0].responsavel, nome: 'A', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+  ['admin.financeiro', 'admin.salvarLancamento', 'admin.salvarRegrasDevolucao'].forEach(function (a) {
+    const e = falha(function () { ACOES[a](A, {}); });
+    ok('atendente é barrado em ' + a, e && e.code === 403, e && e.message);
+  });
+
+  // ---- regras de devolução (guarda as atuais para devolver no fim)
+  const regras0 = lerRegrasDevolucao_().filter(function (r) { return r.ate && r.pct !== null; }).map(function (r) {
+    return { curso: r.curso, ingresso: r.ingresso, ate: Utilities.formatDate(r.ate, TZ, 'yyyy-MM-dd'), pct: Math.round(r.pct * 1000) / 10, obs: r.obs };
+  });
+  try {
+    let e = falha(function () { acaoAdminSalvarRegrasDevolucao_(G, { regras: [{ curso: TODOS, ingresso: TODOS, ate: diaMais(5), pct: 150 }] }); });
+    ok('regra de devolução recusa % acima de 100', !!e, e && e.message);
+    e = falha(function () { acaoAdminSalvarRegrasDevolucao_(G, { regras: [{ curso: TODOS, ingresso: TODOS, ate: '31/12/2099', pct: 10 }] }); });
+    ok('regra de devolução exige data válida', !!e, e && e.message);
+    acaoAdminSalvarRegrasDevolucao_(G, { regras: [
+      { curso: TODOS, ingresso: TODOS, ate: diaMais(10), pct: 80, obs: 'TESTE' },
+      { curso: TODOS, ingresso: TODOS, ate: diaMais(30), pct: 50, obs: 'TESTE' }] });
+    const rr = lerRegrasDevolucao_();
+    ok('grava as regras de devolução (data e %)', rr.length === 2 && Math.abs(rr[0].pct - 0.8) < 1e-9 && rr[0].ate instanceof Date);
+
+    // ---- desistência: validações
+    const pagos = leadsT().filter(function (l) { return etapasComPagamento_(ctx.etapas).indexOf(l.etapa) >= 0; });
+    const cedo = leadsT().filter(function (l) { return l.etapa === ctx.etapas[1] && l.curso !== CURSO_INDEFINIDO; })[0];
+    e = falha(function () { desistir(cedo.id, { valorMatricula: 100 }); });
+    ok('quem não pagou não vira Desistente (vai para Perdido)', e && /Só vira "Desistente"/.test(e.message), e && e.message);
+    const alvo = pagos.filter(function (l) { return l.etapa === ETAPA_GANHO; })[0] || pagos[0];
+    e = falha(function () { desistir(alvo.id, { motivoDesistencia: '' }); });
+    ok('Desistente exige motivo', e && /motivo da desistência/i.test(e.message), e && e.message);
+    e = falha(function () { desistir(alvo.id, { dataDesistencia: '' }); });
+    ok('Desistente exige data da desistência', e && /data da desistência/i.test(e.message), e && e.message);
+    e = falha(function () { desistir(alvo.id, { anotacao: '' }); });
+    ok('Desistente exige anotação', e && /anotação/i.test(e.message), e && e.message);
+
+    // ---- desistência válida
+    const antes = lead(alvo.id);
+    const r = desistir(alvo.id, { valorMatricula: '1.000,00' });
+    const dep = lead(alvo.id);
+    ok('lead vira Desistente com motivo, data e valor', dep.etapa === ETAPA_DESISTENTE && dep.motivoDesistencia &&
+      dep.dataDesistencia instanceof Date && Number(dep.valorMatricula) === 1000, dep.etapa + ' · ' + dep.valorMatricula);
+    ok('Desistente não vira "etapa máxima atingida"', dep.etapaMax === antes.etapaMax, antes.etapaMax + ' → ' + dep.etapaMax);
+    ok('Desistente não tem próxima ação nem fica atrasado', !dep.proximaData && !r.lead.flags.atrasado);
+    ok('mudança vai para a linha do tempo', r.interacoes[0].etapaDepois === ETAPA_DESISTENTE);
+
+    // ---- Matriculado exige valor recebido
+    const semValor = leadsT().filter(function (l) {
+      return l.id !== alvo.id && l.etapa !== ETAPA_GANHO && etapasComPagamento_(ctx.etapas).indexOf(l.etapa) >= 0;
+    })[0];
+    if (semValor) {
+      e = falha(function () {
+        registrar(semValor.id, { novaEtapa: ETAPA_GANHO, valorMatricula: 'abc', dataMatricula: new Date().toISOString(), mensalidadePaga: 'Sim',
+          ingresso: semValor.ingresso, proximaAcao: '', proximaData: '' });
+      });
+      ok('valor recebido inválido é recusado', e && /valor recebido/i.test(e.message), e && e.message);
+    }
+
+    // ---- financeiro: geração automática
+    const f1 = acaoAdminFinanceiro_(G);
+    const devAlvo = f1.lancamentos.filter(function (x) { return x.lead === alvo.id && x.tipo === TIPO_DEVOLUCAO; });
+    ok('gera a devolução do desistente (80% de R$ 1.000 = R$ 800)', devAlvo.length === 1 && devAlvo[0].valor === 800 &&
+      devAlvo[0].situacao === SIT_PENDENTE, devAlvo.length ? devAlvo[0].valor + ' · ' + devAlvo[0].base : 'nenhuma');
+    const matT = leadsT().filter(function (l) { return l.etapa === ETAPA_GANHO || (l.etapa === ETAPA_DESISTENTE && l.dataMatricula instanceof Date); });
+    const comT = f1.lancamentos.filter(function (x) { return x.teste && x.tipo === TIPO_COMISSAO; });
+    ok('gera uma comissão por matrícula', comT.length === matT.length, comT.length + ' × ' + matT.length);
+    const reg = regraComissao_();
+    ok('sem regra de comissão aprovada, o valor fica vazio ([PREENCHER])', reg.regra ? true :
+      comT.every(function (x) { return x.valor === null && /PREENCHER/.test(x.base); }));
+    const f2 = acaoAdminFinanceiro_(G);
+    ok('atualizar de novo não duplica lançamentos', f2.sincronizacao.gerados === 0 && f2.lancamentos.length === f1.lancamentos.length);
+
+    // ---- efetivar pagamentos
+    e = falha(function () { acaoAdminSalvarLancamento_(G, { id: devAlvo[0].id, valor: 800, situacao: SIT_EFETIVADO }); });
+    ok('efetivado exige data do pagamento', e && /data do pagamento/i.test(e.message), e && e.message);
+    e = falha(function () { acaoAdminSalvarLancamento_(G, { id: devAlvo[0].id, valor: 800, situacao: SIT_CANCELADO, obs: '' }); });
+    ok('cancelar exige observação', e && /motivo/i.test(e.message), e && e.message);
+    const nLog = tabela_(ABA.LOG, LOG_COLS).rows.length;
+    const f3 = acaoAdminSalvarLancamento_(G, { id: devAlvo[0].id, valor: 800, previsto: diaMais(0), dataPagamento: diaMais(0), situacao: SIT_EFETIVADO, obs: 'TESTE' });
+    const d3 = f3.lancamentos.filter(function (x) { return x.id === devAlvo[0].id; })[0];
+    ok('marca devolução como efetivada com data', d3.situacao === SIT_EFETIVADO && d3.dataPagamento === diaMais(0));
+    ok('alteração do lançamento vai para o Log', tabela_(ABA.LOG, LOG_COLS).rows.length > nLog);
+
+    const com = comT[0];
+    const f4 = acaoAdminSalvarLancamento_(G, { id: com.id, valor: '123,45', dataPagamento: diaMais(0), situacao: SIT_EFETIVADO, obs: '' });
+    const c4 = f4.lancamentos.filter(function (x) { return x.id === com.id; })[0];
+    ok('valor digitado pelo gestor fica marcado como manual', c4.valor === 123.45 && c4.manual);
+    const at = f4.comissoes.filter(function (a) { return a.email === com.atendente; })[0];
+    ok('resumo por atendente: saldo = a receber − pago', at && at.pago >= 123.45 && Math.abs(at.saldo - (at.aReceber - at.pago)) < 0.005,
+      at && (at.aReceber + ' − ' + at.pago + ' = ' + at.saldo));
+    acaoAdminFinanceiro_(G);
+    const c5 = montarFinanceiro_().lancamentos.filter(function (x) { return x.id === com.id; })[0];
+    ok('sincronização não sobrescreve valor manual', c5.valor === 123.45);
+
+    // ---- saiu de Desistente: devolução pendente é cancelada
+    const outro = leadsT().filter(function (l) { return l.id !== alvo.id && l.etapa === ETAPA_GANHO; })[0];
+    if (outro) {
+      desistir(outro.id, { valorMatricula: 600 });
+      const f5 = acaoAdminFinanceiro_(G);
+      const dv = f5.lancamentos.filter(function (x) { return x.lead === outro.id && x.tipo === TIPO_DEVOLUCAO; })[0];
+      ok('segunda devolução calculada (80% de R$ 600 = R$ 480)', dv && dv.valor === 480, dv && dv.valor);
+      e = falha(function () { registrar(outro.id, { novaEtapa: ETAPA_GANHO, anotacao: '', resultado: 'Pediu retorno', proximaAcao: '', proximaData: '',
+        dataMatricula: new Date().toISOString(), mensalidadePaga: 'Sim', ingresso: outro.ingresso }); });
+      ok('sair de Desistente exige anotação', e && /anotação/i.test(e.message), e && e.message);
+      registrar(outro.id, { novaEtapa: ETAPA_GANHO, proximaAcao: '', proximaData: '', dataMatricula: new Date().toISOString(),
+        mensalidadePaga: 'Sim', ingresso: outro.ingresso });
+      const volta = lead(outro.id);
+      ok('voltou a Matriculado limpa motivo e data da desistência', volta.etapa === ETAPA_GANHO && !volta.motivoDesistencia && !volta.dataDesistencia);
+      const f6 = acaoAdminFinanceiro_(G);
+      const dv6 = f6.lancamentos.filter(function (x) { return x.id === dv.id; })[0];
+      ok('devolução pendente é cancelada automaticamente', dv6.situacao === SIT_CANCELADO, dv6.obs);
+    }
+
+    // ---- dashboard
+    const dsh = acaoDashboard_(G, { semCache: true });
+    const fin = dsh.financeiro;
+    const somaValores = leadsT().reduce(function (s, l) { const v = numOuNulo_(l.valorMatricula); return s + (v === null ? 0 : v); }, 0);
+    ok('dashboard traz valores recebidos por curso e total', fin && fin.itens.length > 0 && Math.abs(fin.total.recebido -
+      fin.itens.reduce(function (s, c) { return s + c.recebido; }, 0)) < 0.01);
+    ok('total recebido inclui os valores de teste', fin.total.recebido >= somaValores - 0.01, fin.total.recebido + ' ≥ ' + somaValores);
+    ok('dashboard: devolução efetivada conta em "devolvido"', fin.total.devolvido >= 800, fin.total.devolvido);
+    ok('dashboard: líquido = recebido − devolvido − a devolver',
+      Math.abs(fin.total.liquido - (fin.total.recebido - fin.total.devolvido - fin.total.aDevolver)) < 0.01);
+    ok('funil não tem a etapa Desistente', dsh.etapas.indexOf(ETAPA_DESISTENTE) < 0);
+    ok('KPI de desistentes', dsh.kpis.geral.desistentes >= 1, dsh.kpis.geral.desistentes);
+    ok('atendente não recebe o financeiro', acaoDashboard_(A, { semCache: true }).financeiro === null);
+    ok('dashboard financeiro sem dados pessoais', !/exemplo\.invalid|90000-|TESTE [A-Z]/.test(JSON.stringify(fin)));
+  } finally {
+    acaoAdminSalvarRegrasDevolucao_(G, { regras: regras0 });
+    limparCaches_();
+  }
+  ok('regras de devolução restauradas', lerRegrasDevolucao_().filter(function (r) { return r.ate && r.pct !== null; }).length === regras0.length);
 
   const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
   const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';

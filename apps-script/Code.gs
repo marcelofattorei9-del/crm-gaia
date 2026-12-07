@@ -28,6 +28,11 @@ const ABA = {
 const ETAPA_NOVO = 'Novo';
 const ETAPA_GANHO = 'Matriculado';
 const ETAPA_PERDA = 'Perdido';
+// Fase 5: aluno que pagou/matriculou e desistiu. Fica depois de "Matriculado" na lista de etapas,
+// mas NÃO é avanço no funil (como "Perdido", não conta como etapa máxima atingida).
+const ETAPA_DESISTENTE = 'Desistente';
+// A partir desta etapa o lead já pagou algo e pode virar Desistente (se não existir na lista: Matriculado).
+const ETAPA_PAGAMENTO = 'Pagamento';
 const CURSO_INDEFINIDO = 'Ainda não sei';
 const PERFIL_GESTOR = 'Gestor';
 const PERFIL_ATENDENTE = 'Atendente';
@@ -51,11 +56,14 @@ const LEAD_COLS = {
   primeiroContato: ['Data do 1º contato'], tentativas: ['Nº de tentativas de contato'],
   proximaAcao: ['Próxima ação'], dataMatricula: ['Data da matrícula'],
   mensalidadePaga: ['1ª mensalidade paga'], atualizadoEm: ['Atualizado em'],
-  atualizadoPor: ['Atualizado por'], versao: ['Versão'], teste: ['Teste']
+  atualizadoPor: ['Atualizado por'], versao: ['Versão'], teste: ['Teste'],
+  // ---- Fase 5 (financeiro), também acrescentadas no final
+  valorMatricula: ['Valor recebido na matrícula (R$)'], dataDesistencia: ['Data da desistência'],
+  motivoDesistencia: ['Motivo da desistência']
 };
 const LEAD_NOVAS = ['ingresso', 'tambem', 'temperatura', 'etapaMax', 'dataEtapa', 'primeiroContato',
   'tentativas', 'proximaAcao', 'dataMatricula', 'mensalidadePaga', 'atualizadoEm', 'atualizadoPor',
-  'versao', 'teste'];
+  'versao', 'teste', 'valorMatricula', 'dataDesistencia', 'motivoDesistencia'];
 
 const INT_COLS = {
   id: ['ID da interação'], lead: ['ID do lead'], dataHora: ['Data/hora'], atendente: ['Atendente'],
@@ -142,7 +150,11 @@ const ACOES = {
   'admin.salvarObjecoes': function (u, p) { return acaoAdminSalvarObjecoes_(u, p); },
   'admin.salvarCurso': function (u, p) { return acaoAdminSalvarCurso_(u, p); },
   'admin.salvarParametro': function (u, p) { return acaoAdminSalvarParametro_(u, p); },
-  'admin.anonimizar': function (u, p) { return acaoAdminAnonimizar_(u, p); }
+  'admin.anonimizar': function (u, p) { return acaoAdminAnonimizar_(u, p); },
+  // Fase 5 (arquivo Financeiro.gs) — só gestor
+  'admin.financeiro': function (u) { return acaoAdminFinanceiro_(u); },
+  'admin.salvarLancamento': function (u, p) { return acaoAdminSalvarLancamento_(u, p); },
+  'admin.salvarRegrasDevolucao': function (u, p) { return acaoAdminSalvarRegrasDevolucao_(u, p); }
 };
 
 function rotearCrm_(req) {
@@ -245,6 +257,8 @@ function acaoListas_(u) {
   return {
     etapas: ctx.etapas,
     motivosPerda: lista_('Motivo da perda'),
+    motivosDesistencia: lista_('Motivo da desistência'),
+    etapasComPagamento: etapasComPagamento_(ctx.etapas),
     canaisOrigem: canaisOrigem_(),
     formasIngresso: lista_('Forma de ingresso'),
     turnos: lista_('Turno'),
@@ -368,7 +382,7 @@ function acaoRegistrarInteracao_(u, p) {
       if (!ok) throw erro_('O ingresso ' + ingressoNovo + ' não existe para ' + cursoNovo + '.');
     }
 
-    const fechada = novaEtapa === ETAPA_GANHO || novaEtapa === ETAPA_PERDA;
+    const fechada = etapaFechada_(novaEtapa);
     const proximaAcao = clean_(p.proximaAcao, 200);
     let proximaData = '';
     if (!fechada) {
@@ -402,6 +416,37 @@ function acaoRegistrarInteracao_(u, p) {
       if (!ingressoNovo) throw erro_('Informe o ingresso (ex.: Fev/2027) da matrícula.');
     }
 
+    // --- desistência (aluno que já pagou): motivo, data e anotação obrigatórios
+    let motivoDesistencia = lead.motivoDesistencia;
+    let dataDesistencia = lead.dataDesistencia;
+    if (novaEtapa === ETAPA_DESISTENTE) {
+      if (etapaAtual !== ETAPA_DESISTENTE && etapasComPagamento_(ctx.etapas).indexOf(etapaAtual) < 0) {
+        throw erro_('Só vira "Desistente" quem já chegou a "' + (etapasComPagamento_(ctx.etapas)[0] || ETAPA_GANHO) +
+          '" ou depois. Quem desistiu antes de pagar vai para "Perdido".');
+      }
+      motivoDesistencia = String(p.motivoDesistencia || '');
+      if (lista_('Motivo da desistência').indexOf(motivoDesistencia) < 0) throw erro_('Informe o motivo da desistência.');
+      dataDesistencia = parseData_(p.dataDesistencia);
+      if (!dataDesistencia) throw erro_('Informe a data da desistência.');
+      if (!anotacao) throw erro_('Descreva na anotação como foi a desistência.');
+    } else if (etapaAtual === ETAPA_DESISTENTE) {
+      if (!anotacao) throw erro_('Para tirar um aluno de "Desistente", escreva uma anotação.');
+      motivoDesistencia = '';
+      dataDesistencia = '';
+    }
+
+    // --- valor recebido na matrícula (base do dashboard financeiro e da devolução)
+    let valorMatricula = lead.valorMatricula;
+    if (p.valorMatricula !== undefined && p.valorMatricula !== null && String(p.valorMatricula).trim() !== '') {
+      const v = numOuNulo_(String(p.valorMatricula).replace(/^R\$\s*/i, ''));
+      if (v === null || v < 0) throw erro_('Valor recebido na matrícula inválido.');
+      valorMatricula = Math.round(v * 100) / 100;
+    }
+    if ((novaEtapa === ETAPA_GANHO || (novaEtapa === ETAPA_DESISTENTE && etapaAtual !== ETAPA_DESISTENTE)) &&
+        numOuNulo_(valorMatricula) === null) {
+      throw erro_('Informe o valor recebido na matrícula (R$).');
+    }
+
     const objecoesValidas = ctx.objecoes.filter(function (o) {
       return o.curso === 'Ambos' || o.curso === cursoNovo;
     }).map(function (o) { return o.objecao; });
@@ -418,9 +463,9 @@ function acaoRegistrarInteracao_(u, p) {
 
     // --- cálculo
     const agora = new Date();
-    const etapaMaxAnt = lead.etapaMax || (etapaAtual !== ETAPA_PERDA ? etapaAtual : ETAPA_NOVO);
+    const etapaMaxAnt = lead.etapaMax || (!etapaNegativa_(etapaAtual) ? etapaAtual : ETAPA_NOVO);
     let etapaMax = etapaMaxAnt;
-    if (novaEtapa !== ETAPA_PERDA && ctx.etapas.indexOf(novaEtapa) > ctx.etapas.indexOf(etapaMaxAnt)) {
+    if (!etapaNegativa_(novaEtapa) && ctx.etapas.indexOf(novaEtapa) > ctx.etapas.indexOf(etapaMaxAnt)) {
       etapaMax = novaEtapa;
     }
     const ti = tabela_(ABA.INT, INT_COLS);
@@ -451,6 +496,7 @@ function acaoRegistrarInteracao_(u, p) {
       proximaAcao: fechada ? '' : proximaAcao, proximaData: fechada ? '' : proximaData,
       temperatura: temperatura, motivoPerda: motivoPerda, dataMatricula: dataMatricula,
       mensalidadePaga: mensalidadePaga, curso: cursoNovo, ingresso: ingressoNovo,
+      valorMatricula: valorMatricula, dataDesistencia: dataDesistencia, motivoDesistencia: motivoDesistencia,
       responsavel: lead.responsavel || u.email, // 1º registro num lead livre = assume o lead
       atualizadoEm: agora, atualizadoPor: u.email, versao: versaoAtual + 1
     };
@@ -472,7 +518,7 @@ function acaoRegistrarInteracao_(u, p) {
     Object.keys(novo).forEach(function (k) { atualizado[k] = novo[k]; });
     const ficha = montarFicha_(atualizado, ctx, ti, [serObj_(novaInt)]);
     ficha.interacaoId = idInt;
-    ficha.sugerirPerdido = resultado === RESULTADO_SEM_RESPOSTA && novaEtapa !== ETAPA_PERDA &&
+    ficha.sugerirPerdido = resultado === RESULTADO_SEM_RESPOSTA && !etapaFechada_(novaEtapa) &&
       semResposta >= ctx.limiteTentativas;
     ficha.ms = Date.now() - inicio;
     return ficha;
@@ -604,8 +650,22 @@ function acharLead_(t, id) {
   return null;
 }
 
+/** Etapas sem próxima ação (o lead saiu do fluxo de atendimento). */
+function etapaFechada_(e) { return e === ETAPA_GANHO || e === ETAPA_PERDA || e === ETAPA_DESISTENTE; }
+
+/** Etapas que não contam como avanço no funil (não viram "etapa máxima atingida"). */
+function etapaNegativa_(e) { return e === ETAPA_PERDA || e === ETAPA_DESISTENTE; }
+
+/** Etapas em que o aluno já pagou: de "Pagamento" (ou "Matriculado", se não existir) até "Matriculado". */
+function etapasComPagamento_(etapas) {
+  const iG = etapas.indexOf(ETAPA_GANHO);
+  const iP = etapas.indexOf(ETAPA_PAGAMENTO);
+  const ini = iP >= 0 && iP <= iG ? iP : iG;
+  return ini < 0 ? [] : etapas.slice(ini, iG + 1);
+}
+
 function flags_(lead, ctx, agora) {
-  const aberto = lead.etapa !== ETAPA_GANHO && lead.etapa !== ETAPA_PERDA;
+  const aberto = !etapaFechada_(lead.etapa);
   const prox = lead.proximaData instanceof Date ? lead.proximaData : null;
   const hoje = Utilities.formatDate(agora, TZ, 'yyyyMMdd');
   const semContato = lead.etapa === ETAPA_NOVO && !Number(lead.tentativas || 0);

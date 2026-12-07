@@ -69,7 +69,7 @@ function calcularDashboard_(u, f) {
   const marketplace = lista_('Canais marketplace').map(norm_);
   const tipoDe = function (canal) { return marketplace.indexOf(norm_(canal)) >= 0 ? TIPO_MARKETPLACE : TIPO_PROPRIO; };
 
-  const etapasFunil = ctx.etapas.filter(function (e) { return e !== ETAPA_PERDA; });
+  const etapasFunil = ctx.etapas.filter(function (e) { return !etapaNegativa_(e); });
   const idxQualif = Math.max(0, etapasFunil.indexOf(ctx.etapaCursoObrigatorio));
   const etapaSel = String(param_('Etapa de início do processo seletivo', 'Inscrito no vestibular'));
   const idxSel = etapasFunil.indexOf(etapaSel) >= 0 ? etapasFunil.indexOf(etapaSel) : idxQualif;
@@ -165,7 +165,8 @@ function calcularDashboard_(u, f) {
       slaEstourado: lista.filter(function (l) { return l.fl.slaEstourado; }).length,
       acoesVencidas: lista.filter(function (l) { return l.fl.atrasado; }).length,
       semCurso: lista.filter(function (l) { return l.curso === CURSO_INDEFINIDO || l.curso === NAO_INFORMADO; }).length,
-      perdidos: lista.filter(function (l) { return l.etapa === ETAPA_PERDA; }).length
+      perdidos: lista.filter(function (l) { return l.etapa === ETAPA_PERDA; }).length,
+      desistentes: lista.filter(function (l) { return l.etapa === ETAPA_DESISTENTE; }).length
     };
   };
 
@@ -182,6 +183,7 @@ function calcularDashboard_(u, f) {
           conversaoAcumulada: i === 0 ? null : (cont[0] ? cont[i] / cont[0] : null) };
       }),
       perdidos: arred_(lista.filter(function (l) { return l.etapa === ETAPA_PERDA; }).length / (divisor || 1)),
+      desistentes: arred_(lista.filter(function (l) { return l.etapa === ETAPA_DESISTENTE; }).length / (divisor || 1)),
       media: !!divisor
     };
   };
@@ -338,6 +340,11 @@ function calcularDashboard_(u, f) {
   // ---- comissão potencial (regra lida da Config)
   const comissao = comissaoPotencial_(cartoes, todos, f);
 
+  // ---- valores recebidos na matrícula e devoluções (só gestor; ignora o período, como as metas)
+  const financeiro = gestor ? resumoFinanceiroDash_(todos.filter(function (l) {
+    return passaFiltros(l, true) && (!f.atendente || l.responsavel === f.atendente);
+  }), ctx) : null;
+
   return {
     geradoEm: agora.toISOString(),
     ms: Date.now() - inicio,
@@ -370,6 +377,7 @@ function calcularDashboard_(u, f) {
     evolucao: evolucao,
     interesseCruzado: { ambos: ranking_(contAmbos, 0), trocas: ranking_(contTrocas, 0) },
     comissao: comissao,
+    financeiro: financeiro,
     slaHoras: ctx.slaHoras
   };
 }
@@ -381,11 +389,8 @@ function calcularDashboard_(u, f) {
  * Enquanto a regra não for aprovada, devolve as duas simulações e o aviso [PREENCHER].
  */
 function comissaoPotencial_(cartoes, todos, f) {
-  const regraTxt = String(param_('Regra de comissão', ''));
-  const r = norm_(regraTxt).replace(/[()\s]/g, '');
-  const regra = /^a\b|^a$|^regraa/.test(r) ? 'a' : (/^b\b|^b$|^regrab/.test(r) ? 'b' : '');
-  const valorA = numOuNulo_(param_('Comissão (a): valor por matrícula de canal próprio (R$)', ''));
-  const valorB = numOuNulo_(param_('Comissão (b): valor na matrícula (R$)', ''));
+  const reg = regraComissao_(); // Financeiro.gs
+  const regraTxt = reg.regraTxt, regra = reg.regra, valorA = reg.valorA, valorB = reg.valorB;
   const itens = cartoes.map(function (c) {
     const a = valorA === null ? null : (c.formou === false ? 0 : c.matriculadosProprio * valorA);
     return {
@@ -404,7 +409,7 @@ function comissaoPotencial_(cartoes, todos, f) {
 /** Índice da etapa máxima atingida no funil (Perdido conta nas etapas por onde passou). */
 function alcanceFunil_(l, etapasFunil) {
   let e = String(l.etapaMax || '').trim();
-  if (!e) e = l.etapa && l.etapa !== ETAPA_PERDA ? l.etapa : ETAPA_NOVO;
+  if (!e) e = l.etapa && !etapaNegativa_(l.etapa) ? l.etapa : ETAPA_NOVO;
   let i = etapasFunil.indexOf(e);
   const iAtual = etapasFunil.indexOf(l.etapa);
   if (iAtual > i) i = iAtual; // etapa atual à frente da máxima registrada (dado antigo)

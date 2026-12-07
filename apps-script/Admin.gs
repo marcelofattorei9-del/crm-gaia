@@ -8,7 +8,7 @@
 
 // Listas que o gestor pode editar pela tela (as estruturais — etapas, cursos, turnos, formas de
 // ingresso e "Como conheceu", usada pela landing page — continuam só na planilha).
-const LISTAS_EDITAVEIS = ['Motivo da perda', 'Canais de origem do CRM', 'Canais marketplace'];
+const LISTAS_EDITAVEIS = ['Motivo da perda', 'Motivo da desistência', 'Canais de origem do CRM', 'Canais marketplace'];
 const ANONIMO = 'Anonimizado (LGPD)';
 const CONFIRMA_ANONIMIZAR = 'ANONIMIZAR';
 
