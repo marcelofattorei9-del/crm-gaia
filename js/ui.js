@@ -92,7 +92,8 @@ export function moeda(n) {
 // ---------------------------------------------------------------------------
 const CORES_ETAPA = {
   'Novo': '#91A3AD', 'Em contato': '#4FC3F7', 'Interessado': '#00EEEE', 'Visita agendada': '#B39DDB',
-  'Inscrito no vestibular': '#FFB74D', 'Aprovado': '#FFD54F', 'Matriculado': '#61CE70', 'Perdido': '#EF7B7B'
+  'Inscrito no vestibular': '#FFB74D', 'Aprovado': '#FFD54F',
+  'Pagamento': '#F48FB1', 'Entrega de documentação': '#80CBC4', 'Matriculado': '#61CE70', 'Perdido': '#EF7B7B'
 };
 const CORES_EXTRA = ['#80CBC4', '#F48FB1', '#AED581', '#90CAF9'];
 
