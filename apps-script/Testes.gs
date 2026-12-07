@@ -49,8 +49,9 @@ function seedTeste() {
   add(10, CURSO_INDEFINIDO, '');
 
   // etapas finais: cursos definidos seguem pesos; "Ainda não sei" fica em Novo/Em contato/Perdido
-  const pesos = etapas.length === 8 ? [6, 10, 9, 6, 5, 3, 6, 5] : etapas.map(function () { return 0; });
-  if (etapas.length !== 8) for (let i = 0; i < 50; i++) pesos[i % etapas.length]++;
+  const PESOS = { 8: [6, 10, 9, 6, 5, 3, 6, 5], 10: [6, 9, 8, 5, 4, 3, 2, 2, 6, 5] };
+  const pesos = PESOS[etapas.length] ? PESOS[etapas.length].slice() : etapas.map(function () { return 0; });
+  if (!PESOS[etapas.length]) for (let i = 0; i < 50; i++) pesos[i % etapas.length]++;
   const finaisDefinidos = [];
   pesos.forEach(function (p, i) { for (let k = 0; k < p; k++) finaisDefinidos.push(etapas[i]); });
   embaralhar_(finaisDefinidos, rnd);
