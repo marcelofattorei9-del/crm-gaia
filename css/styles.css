@@ -347,3 +347,4 @@ li.adm-lead { cursor: default; }
 .adm-perigo { border-color: var(--alerta); }
 .btn-perigo { background: var(--alerta); border-color: var(--alerta); color: #1d1f21; font-weight: 600; }
 .btn-perigo:hover { filter: brightness(1.08); }
+.tag-vencido { background: var(--alerta); border-color: var(--alerta); color: #141414; font-weight: 700; }
