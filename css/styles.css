@@ -348,3 +348,10 @@ li.adm-lead { cursor: default; }
 .btn-perigo { background: var(--alerta); border-color: var(--alerta); color: #1d1f21; font-weight: 600; }
 .btn-perigo:hover { filter: brightness(1.08); }
 .tag-vencido { background: var(--alerta); border-color: var(--alerta); color: #141414; font-weight: 700; }
+
+/* Fase 5: desistente e financeiro */
+.tag-desistente { background: #FF9E80; border-color: #FF9E80; color: #141414; font-weight: 700; }
+.aviso-desistente { border-left: 4px solid #FF9E80; }
+.fin-lista { list-style: none; padding: 0; display: grid; gap: .75rem; }
+.fin-cancelado { opacity: .7; }
+.adm-regras summary h3 { display: inline; }
