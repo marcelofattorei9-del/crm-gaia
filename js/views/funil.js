@@ -1,7 +1,7 @@
 // Funil (quadro por etapa). Mover de etapa sempre passa pelo "Registrar contato" da ficha,
 // para não existir mudança de etapa sem registro. No computador dá para arrastar o cartão.
 import * as store from '../store.js';
-import { esc, carregando, cursoTag, tempTag, corEtapa, dataCurta, opcoes, $, $$ } from '../ui.js';
+import { esc, carregando, cursoTag, tempTag, corEtapa, dataCurta, opcoes, tagDesistente, $, $$ } from '../ui.js';
 
 let filtroResp = '';
 
@@ -46,7 +46,7 @@ function desenhar(main, l, todos) {
           <ul class="coluna-cartoes">
             ${itens.map((x) => `<li class="mini" draggable="true" data-id="${esc(x.id)}">
               <a href="#/lead/${encodeURIComponent(x.id)}" class="mini-nome">${esc(x.nome)}</a>
-              <span>${cursoTag(x.curso, x.ingresso)} ${tempTag(x.temperatura)}</span>
+              <span>${x.etapa === 'Desistente' ? tagDesistente() + ' ' : ''}${cursoTag(x.curso, x.ingresso)} ${tempTag(x.temperatura)}</span>
               ${x.proximaData ? `<span class="${x.flags.atrasado ? 'alerta' : 'suave'}">${esc(dataCurta(x.proximaData))}</span>` : ''}
               ${store.ehGestor() && x.responsavelNome ? `<span class="suave">${esc(x.responsavelNome)}</span>` : ''}
               <label class="sr" for="mv-${esc(x.id)}">Mover ${esc(x.nome)} para</label>

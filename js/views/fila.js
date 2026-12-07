@@ -1,7 +1,7 @@
 // Minha fila: atrasados, para hoje, novos sem contato, novos sem responsável e próximos 7 dias.
 import * as store from '../store.js';
 import { api } from '../api.js';
-import { esc, carregando, cursoTag, etapaBadge, tempTag, dataCurta, haQuanto, diaSP, opcoes, toast, comBotao, $, $$ } from '../ui.js';
+import { esc, carregando, cursoTag, etapaBadge, tempTag, dataCurta, haQuanto, diaSP, opcoes, toast, comBotao, etapaFechada, $, $$ } from '../ui.js';
 
 // filtros da sessão (o de curso é lembrado no navegador)
 const filtros = { busca: '', ingresso: '', etapa: '', temperatura: '', origem: '', formaIngresso: '', responsavel: '' };
@@ -43,8 +43,7 @@ function blocos(lista) {
   const em7 = Date.now() + 7 * 86400000;
   const b = { atrasados: [], hoje: [], novos: [], livres: [], semana: [] };
   lista.forEach((x) => {
-    const fechado = x.etapa === 'Matriculado' || x.etapa === 'Perdido';
-    if (fechado) return;
+    if (etapaFechada(x.etapa)) return;
     if (!x.responsavel && x.etapa === 'Novo') { b.livres.push(x); return; }
     const meu = String(x.responsavel).toLowerCase() === eu;
     if (!meu && !gestor) return;

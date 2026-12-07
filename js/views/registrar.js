@@ -2,7 +2,7 @@
 // então nada do que o atendente digitou se perde se der erro, se a sessão expirar ou se ele trocar de tela.
 import { api } from '../api.js';
 import * as store from '../store.js';
-import { esc, opcoes, atalho, deInputLocal, deInputData, comBotao, $, $$ } from '../ui.js';
+import { esc, opcoes, atalho, deInputLocal, deInputData, comBotao, etapaFechada, diaSP, tagDesistente as tagDesistenteLocal, $, $$ } from '../ui.js';
 
 const rascunhos = new Map();
 
@@ -20,9 +20,31 @@ function novoRascunho(lead, preset) {
     temperatura: lead.temperatura || '',
     curso: lead.curso || 'Ainda não sei', ingresso: lead.ingresso || '',
     motivoPerda: preset.motivoPerda || '', dataMatricula: '', mensalidadePaga: false,
+    valorMatricula: valorTxt(lead.valorMatricula),
+    motivoDesistencia: '', dataDesistencia: diaSP(new Date()),
     proximaAcao: '', proximaData: ''
   };
 }
+
+/** Número da planilha → "1.234,56" para o campo de texto. */
+function valorTxt(v) {
+  if (v === '' || v === null || v === undefined || isNaN(Number(v))) return '';
+  return Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** "1.234,56" / "1234.56" / "R$ 1.234" → número (ou null). */
+function valorNum(s) {
+  let t = String(s || '').replace(/^R\$\s*/i, '').trim();
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  return Number(t);
+}
+
+const DESISTENTE = 'Desistente';
+/** Etapas em que o aluno já pagou (de "Pagamento" até "Matriculado"). */
+const comPagamento = (l) => l.etapasComPagamento || ['Matriculado'];
+const pedeValor = (r, l) => comPagamento(l).includes(r.novaEtapa) || r.novaEtapa === DESISTENTE;
 
 /** Rascunho do lead (cria se não existir). `preset.etapa` vem do Funil (mudança de etapa pelo cartão). */
 export function rascunho(lead, preset = {}) {
@@ -35,7 +57,7 @@ export function rascunho(lead, preset = {}) {
   return r;
 }
 
-const fechada = (e) => e === 'Matriculado' || e === 'Perdido';
+const fechada = etapaFechada;
 
 function validar(r, lead, l) {
   const erros = [];
@@ -46,6 +68,21 @@ function validar(r, lead, l) {
     if (r.resultado === 'Conversou') erros.push(['anotacao', 'Escreva uma anotação sobre a conversa.']);
     else if (trocouCurso) erros.push(['anotacao', 'Explique na anotação o motivo da troca de curso.']);
     else if (lead.etapa === 'Perdido' && r.novaEtapa !== 'Perdido') erros.push(['anotacao', 'Para reabrir um lead perdido, escreva uma anotação.']);
+    else if (r.novaEtapa === DESISTENTE) erros.push(['anotacao', 'Descreva na anotação como foi a desistência.']);
+    else if (lead.etapa === DESISTENTE) erros.push(['anotacao', 'Para tirar um aluno de "Desistente", escreva uma anotação.']);
+  }
+  if (r.novaEtapa === DESISTENTE) {
+    if (lead.etapa !== DESISTENTE && !comPagamento(l).includes(lead.etapa)) {
+      erros.push(['novaEtapa', `Só vira "Desistente" quem já chegou a "${comPagamento(l)[0]}" ou depois. Quem desistiu antes de pagar vai para "Perdido".`]);
+    }
+    if (!r.motivoDesistencia) erros.push(['motivoDesistencia', 'Informe o motivo da desistência.']);
+    if (!r.dataDesistencia) erros.push(['dataDesistencia', 'Informe a data da desistência.']);
+  }
+  if (pedeValor(r, l) && r.valorMatricula.trim() && valorNum(r.valorMatricula) === null) {
+    erros.push(['valorMatricula', 'Valor recebido na matrícula inválido (ex.: 1.250,00).']);
+  }
+  if ((r.novaEtapa === 'Matriculado' || (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE)) && !r.valorMatricula.trim()) {
+    erros.push(['valorMatricula', 'Informe o valor recebido na matrícula (R$).']);
   }
   const iObrig = l.etapas.indexOf(l.params.etapaCursoObrigatorio);
   if (r.novaEtapa !== 'Perdido' && iObrig >= 0 && l.etapas.indexOf(r.novaEtapa) >= iObrig && (!r.curso || r.curso === 'Ainda não sei')) {
@@ -87,7 +124,7 @@ export function html(lead, l, preset = {}) {
       <div class="respostas">${objs.filter((o) => r.objecoes.includes(o.objecao)).map((o) => `<p class="resposta"><strong>${esc(o.objecao)}:</strong> ${o.resposta ? esc(o.resposta) : '<span class="suave">resposta sugerida ainda não cadastrada pela coordenação</span>'}</p>`).join('')}</div>
     </fieldset>
 
-    <label class="campo">Anotação ${r.resultado === 'Conversou' || trocou ? '<span class="obrig">*</span>' : ''}
+    <label class="campo">Anotação ${r.resultado === 'Conversou' || trocou || r.novaEtapa === DESISTENTE || (lead.etapa === DESISTENTE && r.novaEtapa !== DESISTENTE) ? '<span class="obrig">*</span>' : ''}
       <textarea name="anotacao" rows="3" maxlength="2000" placeholder="O que foi conversado, interesse, dúvidas…">${esc(r.anotacao)}</textarea></label>
 
     <div class="grade-2">
@@ -114,6 +151,19 @@ export function html(lead, l, preset = {}) {
         <input type="date" name="dataMatricula" value="${esc(r.dataMatricula)}"></label>
       <label class="campo campo-check"><input type="checkbox" name="mensalidadePaga"${r.mensalidadePaga ? ' checked' : ''}> 1ª mensalidade paga <span class="obrig">*</span></label>
     </div>` : ''}
+
+    ${r.novaEtapa === DESISTENTE ? `<div class="painel aviso-desistente">
+      <p>${tagDesistenteLocal()} O aluno desistiu depois de pagar. A devolução é calculada pelas regras do edital (datas e %) e aparece para o gestor em Administração › Financeiro.</p>
+      <div class="grade-2">
+        <label class="campo">Motivo da desistência <span class="obrig">*</span>
+          <select name="motivoDesistencia">${opcoes(l.motivosDesistencia || [], r.motivoDesistencia, 'Selecione')}</select></label>
+        <label class="campo">Data da desistência <span class="obrig">*</span>
+          <input type="date" name="dataDesistencia" value="${esc(r.dataDesistencia)}"></label>
+      </div>
+    </div>` : ''}
+
+    ${pedeValor(r, l) ? `<label class="campo">Valor recebido na matrícula (R$)${r.novaEtapa === 'Matriculado' || (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE) ? ' <span class="obrig">*</span>' : ''}
+      <input type="text" name="valorMatricula" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.250,00" value="${esc(r.valorMatricula)}"></label>` : ''}
 
     ${!fechada(r.novaEtapa) ? `<fieldset class="campo proxima"><legend>Próxima ação <span class="obrig">*</span></legend>
       <input type="text" name="proximaAcao" maxlength="200" placeholder="Ex.: enviar o edital da bolsa e ligar" value="${esc(r.proximaAcao)}" aria-label="O que fazer">
@@ -147,6 +197,9 @@ export function ligar(form, lead, l, { redesenhar, aoSalvar, aoConflito }) {
     if (form.motivoPerda) r.motivoPerda = fd.get('motivoPerda') || '';
     if (form.dataMatricula) r.dataMatricula = fd.get('dataMatricula') || '';
     if (form.mensalidadePaga) r.mensalidadePaga = form.mensalidadePaga.checked;
+    if (form.valorMatricula) r.valorMatricula = fd.get('valorMatricula') || '';
+    if (form.motivoDesistencia) r.motivoDesistencia = fd.get('motivoDesistencia') || '';
+    if (form.dataDesistencia) r.dataDesistencia = fd.get('dataDesistencia') || '';
     if (form.proximaAcao) r.proximaAcao = fd.get('proximaAcao') || '';
     if (form.proximaData) r.proximaData = fd.get('proximaData') || '';
   };
@@ -194,8 +247,13 @@ export function ligar(form, lead, l, { redesenhar, aoSalvar, aoConflito }) {
       proximaData: fechada(r.novaEtapa) ? '' : deInputLocal(r.proximaData),
       motivoPerda: r.novaEtapa === 'Perdido' ? r.motivoPerda : '',
       dataMatricula: r.novaEtapa === 'Matriculado' ? deInputData(r.dataMatricula) : '',
-      mensalidadePaga: r.novaEtapa === 'Matriculado' && r.mensalidadePaga ? 'Sim' : ''
+      mensalidadePaga: r.novaEtapa === 'Matriculado' && r.mensalidadePaga ? 'Sim' : '',
+      motivoDesistencia: r.novaEtapa === DESISTENTE ? r.motivoDesistencia : '',
+      dataDesistencia: r.novaEtapa === DESISTENTE ? deInputData(r.dataDesistencia) : ''
     };
+    if (pedeValor(r, l) && r.valorMatricula.trim() && r.valorMatricula !== valorTxt(lead.valorMatricula)) {
+      payload.valorMatricula = valorNum(r.valorMatricula);
+    }
     if (r.curso !== (lead.curso || 'Ainda não sei')) payload.curso = r.curso;
     if (r.ingresso !== (lead.ingresso || '')) payload.ingresso = r.ingresso;
     const botao = $('button[type="submit"]', form);

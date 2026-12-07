@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import * as store from '../store.js';
 import * as registrar from './registrar.js';
 import { esc, carregando, cursoTag, etapaBadge, tempTag, dataHora, data, diasDesde, opcoes, toast, comBotao,
-  foneWhats, foneTel, $, $$ } from '../ui.js';
+  foneWhats, foneTel, moeda, $, $$ } from '../ui.js';
 
 let editando = false;
 
@@ -99,7 +99,10 @@ function dadosLeitura(lead) {
     ...Object.keys(ROTULOS).map((k) => [ROTULOS[k], lead[k]]),
     ['Página de origem', lead.pagina], ['Campanha (utm_campaign)', lead.utmCampaign], ['Aceite LGPD', lead.lgpd],
     ['Etapa máxima atingida', lead.etapaMax], ['1º contato', dataHora(lead.primeiroContato)],
-    ['Data da matrícula', data(lead.dataMatricula)], ['Motivo da perda', lead.motivoPerda],
+    ['Data da matrícula', data(lead.dataMatricula)],
+    ['Valor recebido na matrícula', lead.valorMatricula === '' || lead.valorMatricula == null || isNaN(Number(lead.valorMatricula)) ? '' : moeda(lead.valorMatricula)],
+    ['Data da desistência', data(lead.dataDesistencia)], ['Motivo da desistência', lead.motivoDesistencia],
+    ['Motivo da perda', lead.motivoPerda],
     ['Atualizado em', dataHora(lead.atualizadoEm) + (lead.atualizadoPorNome ? ' por ' + lead.atualizadoPorNome : '')]
   ];
   return `<dl class="dados">${linhas.filter((x) => x[1]).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>

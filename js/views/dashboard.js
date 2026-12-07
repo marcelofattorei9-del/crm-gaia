@@ -129,6 +129,11 @@ function corpo(d, gestor) {
       ${d.cartoes.length > 1 ? totalFaculdade(d) : ''}
     </section>
 
+    ${gestor && d.financeiro ? `<section class="dash-secao" aria-labelledby="h-fin">
+      <h2 id="h-fin">Valores de matrícula e devoluções</h2>
+      ${financeiro(d.financeiro)}
+    </section>` : ''}
+
     <section class="dash-secao" aria-labelledby="h-kpis">
       <h2 id="h-kpis">Totais ${d.filtros.atendente ? 'da equipe e do atendente' : 'da faculdade'} no período</h2>
       ${tabelaKpis(d)}
@@ -253,7 +258,8 @@ function tabelaKpis(d) {
     [`SLA do 1º contato estourado (${d.slaHoras} h)`, 'slaEstourado', num, true],
     ['Ações vencidas', 'acoesVencidas', num, true],
     ['“Ainda não sei” / sem curso definido', 'semCurso', num],
-    ['Perdidos', 'perdidos', num]
+    ['Perdidos', 'perdidos', num],
+    ['Desistentes (já tinham pago)', 'desistentes', num, true]
   ];
   const tile = (rotulo, chave, fmt, ruim) => `<div class="kpi${ruim && (a ? a[chave] : g[chave]) > 0 ? ' kpi-alerta' : ''}">
       <span class="kpi-rotulo">${esc(rotulo)}</span>
@@ -280,7 +286,7 @@ function funil(d, fu) {
         <span class="fb-trilho"><span class="fb-barra${e.n ? '' : ' fb-zero'}" style="width:${(e.n / max) * 100}%"></span></span>
       </li>`).join('')}
     </ol>
-    <p class="suave">Perdidos: ${num(fu.perdidos)}</p>
+    <p class="suave">Perdidos: ${num(fu.perdidos)} · Desistentes: ${num(fu.desistentes || 0)}</p>
   </figure>`;
 }
 
@@ -469,6 +475,31 @@ async function desenharLinhas(main, d) {
 function limparGraficos() {
   graficos.forEach((g) => g.destroy());
   graficos = [];
+}
+
+// ---- valores recebidos e devoluções (só gestor) ------------------------------------
+function financeiro(f) {
+  const t = f.total;
+  const linha = (c, th) => `<tr><${th} scope="row">${esc(c.curso)}</${th}><td>${c.pagantes}</td><td>${moeda(c.recebido)}</td>
+    <td>${c.desistentes}</td><td>${moeda(c.aDevolver)}${c.semRegra ? ` <span class="preencher">+${c.semRegra} sem regra</span>` : ''}</td>
+    <td>${moeda(c.devolvido)}</td><td><strong>${moeda(c.liquido)}</strong></td></tr>`;
+  return `<p class="suave">Valores recebidos na matrícula (campo preenchido no registro do contato) e devoluções a alunos desistentes, pelas regras do edital.
+      Não dependem do período. Líquido = recebido − devolvido − a devolver.</p>
+    ${!f.regrasDefinidas ? '<p class="aviso" role="note">Regras de devolução do edital ainda não cadastradas <span class="preencher">[PREENCHER]</span> (Administração › Financeiro).</p>' : ''}
+    ${t.matriculadosSemValor ? `<p class="aviso" role="note">${t.matriculadosSemValor} matrícula(s) sem valor recebido informado.</p>` : ''}
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-rotulo">Total recebido</span><span class="kpi-valor">${moeda(t.recebido)}</span></div>
+      <div class="kpi${t.aDevolver > 0 ? ' kpi-alerta' : ''}"><span class="kpi-rotulo">A devolver</span><span class="kpi-valor">${moeda(t.aDevolver)}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Já devolvido</span><span class="kpi-valor">${moeda(t.devolvido)}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Líquido</span><span class="kpi-valor">${moeda(t.liquido)}</span></div>
+    </div>
+    <div class="tabela-rolagem"><table class="dash-tabela">
+      <caption class="sr">Valores de matrícula e devoluções por curso</caption>
+      <thead><tr><th scope="col">Curso</th><th scope="col">Alunos que pagaram</th><th scope="col">Recebido</th><th scope="col">Desistentes</th>
+        <th scope="col">A devolver</th><th scope="col">Devolvido</th><th scope="col">Líquido</th></tr></thead>
+      <tbody>${f.itens.map((c) => linha(c, 'th')).join('') || '<tr><td colspan="7" class="suave">Nenhum valor recebido ainda.</td></tr>'}</tbody>
+      ${f.itens.length ? `<tfoot>${linha(t, 'th')}</tfoot>` : ''}
+    </table></div>`;
 }
 
 // ---- comissão --------------------------------------------------------------------

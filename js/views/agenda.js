@@ -1,6 +1,6 @@
 // Agenda: SLA vencido e ações vencidas primeiro, depois as próximas ações por dia + leads em aberto sem próxima ação.
 import * as store from '../store.js';
-import { esc, carregando, opcoes, toast, comBotao, diaSP, $, $$ } from '../ui.js';
+import { esc, carregando, opcoes, toast, comBotao, diaSP, etapaFechada, $, $$ } from '../ui.js';
 import { cartao, barraCurso } from './fila.js';
 
 const filtros = { periodo: '14', responsavel: '' };
@@ -13,7 +13,7 @@ export async function render(main, rota, vivo) {
   desenhar(main, l, todos);
 }
 
-function aberto(x) { return x.etapa !== 'Matriculado' && x.etapa !== 'Perdido'; }
+function aberto(x) { return !etapaFechada(x.etapa); }
 
 function filtrar(todos) {
   const eu = (store.usuario().email || '').toLowerCase();
