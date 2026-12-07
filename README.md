@@ -132,8 +132,14 @@ O `setup()` acrescenta, sem apagar nada:
    `agenda.js`, `admin.js` e `fila.js`.
 
 ### 2. Agenda (todos)
-Lista as **próximas ações agendadas**, dia a dia, com as **atrasadas** no topo e, no fim, os leads em andamento **sem
-próxima ação** (para ninguém ficar esquecido). Filtros: curso, período (7, 14, 30 dias ou tudo) e, para o gestor, responsável.
+No topo, os leads com **SLA vencido** (sem 1º contato dentro do prazo) e as **ações vencidas**, com etiqueta vermelha
+"⚠ SLA vencido" / "⚠ Ação vencida"; depois as **próximas ações agendadas**, dia a dia, e no fim os leads em andamento
+**sem próxima ação** (para ninguém ficar esquecido). O gestor também vê ali os leads sem responsável com SLA vencido.
+As mesmas etiquetas aparecem na Minha fila e em Administração > Redistribuir leads (que tem o filtro "Situação" e mostra os vencidos primeiro).
+
+Etapas do funil (aba `Config`, coluna "Status do funil"): Novo, Em contato, Interessado, Visita agendada, Inscrito no
+vestibular, Aprovado, **Pagamento**, **Entrega de documentação**, Matriculado e Perdido (as duas em negrito entraram em 06/12/2026;
+a aba `Funil` e o gráfico do `Painel` foram estendidos para elas). Filtros: curso, período (7, 14, 30 dias ou tudo) e, para o gestor, responsável.
 O atendente vê só os próprios leads.
 
 ### 3. Administração (só o gestor)
