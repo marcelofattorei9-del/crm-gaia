@@ -2,6 +2,7 @@
 // cursos/ingressos, listas, objeções, parâmetros da Config e pedido de exclusão LGPD.
 import * as store from '../store.js';
 import { api } from '../api.js';
+import { tagsVencido } from './fila.js';
 import { esc, carregando, opcoes, toast, comBotao, cursoTag, etapaBadge, data, moeda, $, $$ } from '../ui.js';
 
 const ABAS = [
@@ -18,7 +19,7 @@ const PARAMS_ETAPA = ['Etapa a partir da qual o curso é obrigatório', 'Etapa d
 let aba = 'usuarios';
 let dados = null;        // resposta de admin.dados
 let editandoUsuario = null;
-const red = { resp: '', curso: '', etapa: '', busca: '', marcados: new Set(), para: '' };
+const red = { resp: '', curso: '', etapa: '', situacao: '', busca: '', marcados: new Set(), para: '' };
 let lgpdBusca = '', lgpdAlvo = null;
 
 const ehPreencher = (v) => /\[PREENCHER/i.test(String(v || ''));
@@ -156,10 +157,16 @@ function leadsFiltrados(leads) {
     if (red.resp === '__sem' ? resp : red.resp && resp !== red.resp) return false;
     if (red.curso && (x.curso || 'Ainda não sei') !== red.curso) return false;
     if (red.etapa === '__abertos' ? (x.etapa === 'Matriculado' || x.etapa === 'Perdido') : red.etapa && x.etapa !== red.etapa) return false;
+    if (red.situacao === 'vencidos' && !(x.flags && (x.flags.slaEstourado || x.flags.atrasado))) return false;
+    if (red.situacao === 'sla' && !(x.flags && x.flags.slaEstourado)) return false;
+    if (red.situacao === 'atrasado' && !(x.flags && x.flags.atrasado)) return false;
     if (b && ![x.nome, x.id].join(' ').toLowerCase().includes(b)) return false;
     return true;
-  });
+  }).sort((a, c) => peso(c) - peso(a) || String(a.dataHora).localeCompare(String(c.dataHora)));
 }
+
+/** SLA vencido primeiro, depois ação vencida, depois o resto (mais antigos primeiro). */
+function peso(x) { const f = x.flags || {}; return (f.slaEstourado ? 2 : 0) + (f.atrasado ? 1 : 0); }
 
 function telaRedistribuir(l, leads) {
   const usuarios = dados.usuarios.map((u) => ({ valor: u.email, rotulo: nomeU(u) + (u.ativo ? '' : ' (inativo)') }));
@@ -176,6 +183,7 @@ function telaRedistribuir(l, leads) {
     <div class="filtros">
       <label>Responsável atual<select data-r="resp">${opcoes([{ valor: '__sem', rotulo: 'Sem responsável' }].concat(usuarios), red.resp, 'Todos')}</select></label>
       <label>Curso<select data-r="curso">${opcoes(store.cursosDoFiltro(l), red.curso, 'Todos')}</select></label>
+      <label>Situação<select data-r="situacao">${opcoes([{ valor: 'vencidos', rotulo: 'Vencidos (SLA ou ação)' }, { valor: 'sla', rotulo: 'SLA vencido' }, { valor: 'atrasado', rotulo: 'Ação vencida' }], red.situacao, 'Todas')}</select></label>
       <label>Etapa<select data-r="etapa">${opcoes([{ valor: '__abertos', rotulo: 'Em aberto (não fechados)' }].concat(l.etapas || []), red.etapa, 'Todas')}</select></label>
       <label>Buscar nome ou ID<input type="search" data-r="busca" value="${esc(red.busca)}" autocomplete="off"></label>
     </div>
@@ -188,7 +196,7 @@ function telaRedistribuir(l, leads) {
         <label class="adm-lead">
           <input type="checkbox" data-id="${esc(x.id)}" ${red.marcados.has(x.id) ? 'checked' : ''}>
           <span class="adm-lead-nome">${esc(x.nome)} <span class="suave">${esc(x.id)}</span></span>
-          <span class="cartao-tags">${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)}</span>
+          <span class="cartao-tags">${tagsVencido(x)}${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)}</span>
           <span class="suave">${x.responsavel ? esc(nomes[String(x.responsavel).toLowerCase()] || x.responsavel) : 'Sem responsável'}</span>
         </label></li>`).join('')}</ul>
       ${lista.length > 300 ? '<p class="aviso">Mostrando os 300 primeiros. Use os filtros para reduzir a lista.</p>' : ''}`

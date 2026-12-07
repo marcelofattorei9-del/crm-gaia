@@ -60,6 +60,13 @@ function blocos(lista) {
   return b;
 }
 
+/** Etiquetas de prazo vencido: SLA do 1º contato e próxima ação atrasada (ícone + texto, não só cor). */
+export function tagsVencido(x) {
+  const f = x.flags || {};
+  return (f.slaEstourado ? '<span class="tag tag-vencido"><span aria-hidden="true">⚠</span> SLA vencido</span> ' : '') +
+    (f.atrasado ? '<span class="tag tag-vencido"><span aria-hidden="true">⚠</span> Ação vencida</span> ' : '');
+}
+
 export function cartao(x, l, opcoesCartao = {}) {
   const f = x.flags;
   let linha2 = '';
@@ -74,7 +81,7 @@ export function cartao(x, l, opcoesCartao = {}) {
   return `<li class="cartao${f.atrasado || f.slaEstourado ? ' cartao-alerta' : ''}">
     <a class="cartao-link" href="#/lead/${encodeURIComponent(x.id)}">
       <span class="cartao-nome">${esc(x.nome)}${x.teste ? ' <span class="tag tag-teste">TESTE</span>' : ''}</span>
-      <span class="cartao-tags">${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)} ${tempTag(x.temperatura)}</span>
+      <span class="cartao-tags">${tagsVencido(x)}${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)} ${tempTag(x.temperatura)}</span>
       <span class="cartao-linha">${linha2} ${resp}</span>
     </a>${assumir}
   </li>`;

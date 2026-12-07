@@ -1,4 +1,4 @@
-// Agenda: próximas ações agendadas, por dia (atrasadas primeiro) + leads em aberto sem próxima ação.
+// Agenda: SLA vencido e ações vencidas primeiro, depois as próximas ações por dia + leads em aberto sem próxima ação.
 import * as store from '../store.js';
 import { esc, carregando, opcoes, toast, comBotao, diaSP, $, $$ } from '../ui.js';
 import { cartao, barraCurso } from './fila.js';
@@ -20,8 +20,10 @@ function filtrar(todos) {
   const gestor = store.ehGestor();
   const curso = store.filtroCurso();
   return todos.filter((x) => {
-    if (!aberto(x) || !x.responsavel) return false;
-    const resp = String(x.responsavel).toLowerCase();
+    if (!aberto(x)) return false;
+    // sem responsável: só o gestor vê, e só se o SLA do 1º contato já venceu (para redistribuir)
+    if (!x.responsavel && !(gestor && x.flags.slaEstourado)) return false;
+    const resp = String(x.responsavel || '').toLowerCase();
     if (!gestor && resp !== eu) return false;
     if (gestor && filtros.responsavel && resp !== filtros.responsavel) return false;
     if (curso !== 'Todos' && (x.curso || 'Ainda não sei') !== curso) return false;
@@ -32,8 +34,9 @@ function filtrar(todos) {
 function agrupar(lista) {
   const hoje = diaSP(new Date());
   const limite = filtros.periodo ? diaSP(new Date(Date.now() + Number(filtros.periodo) * 86400000)) : '9999';
-  const atrasadas = [], semAcao = [], porDia = new Map();
+  const sla = [], atrasadas = [], semAcao = [], porDia = new Map();
   lista.forEach((x) => {
+    if (x.flags.slaEstourado) { sla.push(x); return; }
     if (!x.proximaData) { semAcao.push(x); return; }
     if (x.flags.atrasado) { atrasadas.push(x); return; }
     const d = diaSP(x.proximaData);
@@ -43,9 +46,10 @@ function agrupar(lista) {
   });
   const porData = (a, c) => String(a.proximaData).localeCompare(String(c.proximaData));
   atrasadas.sort(porData);
+  sla.sort((a, c) => String(a.dataHora).localeCompare(String(c.dataHora))); // o que espera há mais tempo primeiro
   porDia.forEach((v) => v.sort(porData));
   semAcao.sort((a, c) => String(a.dataHora).localeCompare(String(c.dataHora)));
-  return { atrasadas, semAcao, dias: [...porDia.entries()].sort((a, b) => a[0].localeCompare(b[0])), hoje };
+  return { sla, atrasadas, semAcao, dias: [...porDia.entries()].sort((a, b) => a[0].localeCompare(b[0])), hoje };
 }
 
 function tituloDia(d, hoje) {
@@ -79,8 +83,9 @@ function desenhar(main, l, todos) {
       <label>Período<select data-f="periodo">${opcoes(periodos, filtros.periodo)}</select></label>
       ${store.ehGestor() ? `<label>Responsável<select data-f="responsavel">${opcoes(usuarios, filtros.responsavel, 'Todos')}</select></label>` : ''}
     </div>
-    <p class="suave agenda-resumo" role="status">${g.atrasadas.length} atrasada(s) · ${totalDias} agendada(s) no período · ${g.semAcao.length} sem próxima ação</p>
-    ${bloco('atrasadas', 'Atrasadas', g.atrasadas, l, 'bloco-atrasados', 'Nenhuma ação vencida.')}
+    <p class="suave agenda-resumo" role="status">${g.sla.length} com SLA vencido · ${g.atrasadas.length} ação(ões) vencida(s) · ${totalDias} agendada(s) no período · ${g.semAcao.length} sem próxima ação</p>
+    ${bloco('sla', 'SLA vencido — sem 1º contato', g.sla, l, 'bloco-atrasados', 'Nenhum lead com SLA do 1º contato vencido.')}
+    ${bloco('atrasadas', 'Ações vencidas', g.atrasadas, l, 'bloco-atrasados', 'Nenhuma ação vencida.')}
     ${g.dias.length ? g.dias.map(([d, itens]) => bloco('d' + d, tituloDia(d, g.hoje), itens, l, d === g.hoje ? 'bloco-hoje' : '', '')).join('')
       : '<section class="bloco"><p class="vazio">Nenhuma ação agendada no período.</p></section>'}
     ${bloco('semacao', 'Em andamento sem próxima ação', g.semAcao, l, '', 'Todos os leads em andamento têm uma próxima ação agendada.')}`;
