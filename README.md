@@ -151,7 +151,8 @@ Toda alteração vai para o `Log` (quem, quando, antes → depois).
 | Usuários | cadastrar, editar nome/perfil/meta, restringir um atendente a um curso, **desativar** (ninguém é apagado; o gestor não consegue desativar a si mesmo e o CRM nunca fica sem gestor ativo) |
 | Redistribuir leads | filtrar por responsável, curso e etapa, marcar um ou vários leads e passá-los a outro atendente (ou devolver à fila, só leads "Novo") |
 | Cursos e ingressos | ativar/desativar, vagas, meta, ponto de equilíbrio, data-limite, mensalidade, bolsa, formas de ingresso, edital, turno, **mensagem padrão de WhatsApp**; criar um novo ingresso. O nome do curso e o ingresso de uma linha existente não mudam |
-| Listas | motivos de perda, canais de origem do CRM, canais marketplace. Etapas do funil, turnos, formas de ingresso e "Como conheceu" (usada pela landing page) continuam só na planilha |
+| Comissões / Financeiro | veja a Fase 5 |
+| Listas | motivos de perda, motivos de desistência, canais de origem do CRM, canais marketplace. Etapas do funil, turnos, formas de ingresso e "Como conheceu" (usada pela landing page) continuam só na planilha |
 | Objeções | incluir, remover e editar objeções e as **respostas sugeridas** (por curso ou "Ambos") |
 | Parâmetros | valores da tabela "Parâmetro \| Valor" da `Config` (SLA, limite de tentativas, regra de comissão etc.) |
 | Exclusão LGPD | atende ao pedido do titular **anonimizando** o lead (veja abaixo) |
@@ -173,6 +174,34 @@ dela (e-mails, exportações, planilhas pessoais), apague-as também.
 - Navegação por teclado: link "Pular para o conteúdo", foco sempre visível, abas da Administração com setas ←/→, Home e End.
 - Contraste AA conferido por varredura automática em todas as telas; status e alertas usam ícone + texto, não só cor.
 - Campos com rótulo; mensagens de erro e confirmação em `toast` anunciado por leitor de tela.
+
+## Fase 5 — Desistentes, comissões e financeiro
+
+### 1. Atualizar o Apps Script
+1. Substitua `Code.gs`, `Dashboard.gs`, `Admin.gs`, `Setup.gs` e `Testes.gs` e crie o arquivo **`Financeiro.gs`**.
+2. Rode `setup()`: acrescenta "Desistente" às etapas (logo depois de Matriculado), a lista "Motivo da desistência",
+   três colunas no fim de `Leads` (valor recebido na matrícula, data e motivo da desistência) e as abas
+   **`Financeiro`** e **`Regras de devolução`** (esta começa com [PREENCHER]).
+3. Rode `testesFase5()` (e, se quiser, `testesFase3()`), confira "N de N testes OK" e rode `limparTeste()`.
+4. Implantar > Gerenciar implantações > Editar > **Nova versão**.
+
+### 2. Etapa "Desistente"
+- É para o aluno que **já pagou** ("Pagamento", "Entrega de documentação" ou "Matriculado") e desistiu. Quem desiste antes de pagar vai para "Perdido".
+- Exige **motivo** (lista editável em Administração > Listas), **data da desistência**, anotação e o valor recebido na matrícula.
+- Aparece com a etiqueta **↩ DESISTENTE** em todas as telas. Não conta como avanço no funil nem como matrícula.
+- "Matriculado" passou a exigir o **valor recebido na matrícula (R$)**. Matrículas antigas sem valor aparecem como aviso no dashboard.
+
+### 3. Administração > Comissões e Financeiro
+- **Comissões**: por atendente, mostra matrículas, valor a receber, valor pago e saldo a pagar.
+- **Financeiro**: um lançamento por comissão (gerado a cada matrícula) e por devolução (gerado a cada desistência). Para cada um:
+  valor, data prevista, data do pagamento e situação **Pendente / Efetivado / Cancelado**. Cancelar exige o motivo; tudo vai para o `Log`.
+- Valores: a comissão segue a "Regra de comissão" da Config; enquanto ela estiver [PREENCHER], fica sem valor. A devolução segue as
+  **Regras de devolução (edital)**: a 1ª regra com data-limite igual ou posterior à data da desistência define o % sobre o valor recebido.
+  Datas e percentuais vêm do edital: o CRM não tem nenhum valor-padrão. Um valor digitado pelo gestor fica marcado como manual e não é recalculado.
+- Se o aluno sair de "Desistente", a devolução pendente é cancelada sozinha.
+
+### 4. Dashboard (só gestor)
+Seção **Valores de matrícula e devoluções**: total recebido, a devolver, já devolvido e líquido, por curso e no total. Não depende do período.
 
 ## Landing page: enviar o curso
 O formulário atual já envia o campo `curso` (select "Curso de interesse"). Se um dia houver uma página por curso,
@@ -204,7 +233,10 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 | `admin.salvarCurso` | `{novo?, curso, ingresso, dados}` | **(gestor)** cria ou edita uma linha da aba Cursos |
 | `admin.salvarParametro` | `{nome, valor}` | **(gestor)** altera um parâmetro da Config |
 | `admin.anonimizar` | `{id, motivo, confirmacao: "ANONIMIZAR"}` | **(gestor)** pedido LGPD: anonimiza o lead, as anotações e o Log |
-| `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
+| `admin.financeiro` | — | **(gestor)** gera os lançamentos que faltam e devolve lançamentos, resumo de comissões por atendente e regras de devolução |
+| `admin.salvarLancamento` | `{id, valor, previsto, dataPagamento, situacao, obs}` | **(gestor)** atualiza um lançamento (Efetivado exige valor e data; Cancelado exige observação) |
+| `admin.salvarRegrasDevolucao` | `{regras: [{curso, ingresso, ate, pct, obs}]}` | **(gestor)** regrava as regras do edital e recalcula as devoluções pendentes |
+| `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, valorMatricula, motivoDesistencia, dataDesistencia, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
 
 ## Segurança e LGPD
 - Nenhum dado de lead, planilha exportada ou segredo entra neste repositório (`.gitignore` bloqueia `*.csv`, `*.xlsx`, `dados/`).
