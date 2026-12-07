@@ -93,8 +93,18 @@ export function moeda(n) {
 const CORES_ETAPA = {
   'Novo': '#91A3AD', 'Em contato': '#4FC3F7', 'Interessado': '#00EEEE', 'Visita agendada': '#B39DDB',
   'Inscrito no vestibular': '#FFB74D', 'Aprovado': '#FFD54F',
-  'Pagamento': '#F48FB1', 'Entrega de documentação': '#80CBC4', 'Matriculado': '#61CE70', 'Perdido': '#EF7B7B'
+  'Pagamento': '#F48FB1', 'Entrega de documentação': '#80CBC4', 'Matriculado': '#61CE70',
+  'Desistente': '#FF9E80', 'Perdido': '#EF7B7B'
 };
+
+/** Etapas sem próxima ação (o lead saiu do atendimento). */
+export const ETAPAS_FECHADAS = ['Matriculado', 'Desistente', 'Perdido'];
+export const etapaFechada = (e) => ETAPAS_FECHADAS.includes(e);
+
+/** Etiqueta de aluno desistente (ícone + texto, não só cor). */
+export function tagDesistente() {
+  return '<span class="tag tag-desistente"><span aria-hidden="true">↩</span> DESISTENTE</span>';
+}
 const CORES_EXTRA = ['#80CBC4', '#F48FB1', '#AED581', '#90CAF9'];
 
 export function corEtapa(etapa, etapas = []) {
@@ -105,6 +115,7 @@ export function corEtapa(etapa, etapas = []) {
 
 export function etapaBadge(etapa, etapas) {
   if (!etapa) return '';
+  if (etapa === 'Desistente') return tagDesistente();
   return `<span class="badge" style="--cor:${corEtapa(etapa, etapas)}">${esc(etapa)}</span>`;
 }
 
