@@ -25,6 +25,10 @@ const red = { resp: '', curso: '', etapa: '', situacao: '', busca: '', marcados:
 let lgpdBusca = '', lgpdAlvo = null;
 let fin = null;          // resposta de admin.financeiro (carregada ao abrir Comissões/Financeiro)
 const finF = { tipo: '', atendente: '', situacao: '', busca: '' };
+let finVista = 'pagar';  // Financeiro: 'receber' (matrículas recebidas) | 'pagar' (comissões e devoluções) | 'fluxo'
+const recF = { situacao: '', curso: '', busca: '' };
+const conc = new Map();  // rascunho da conciliação: id → { confirmado, data }
+const fluxoF = { modo: 'projetado', curso: '' };
 let regrasRascunho = null;
 let vivoAtual = () => true;
 
@@ -40,6 +44,7 @@ export async function render(main, rota, vivo) {
   vivoAtual = vivo;
   fin = null; // sempre recalcula o financeiro ao entrar na Administração
   regrasRascunho = null;
+  conc.clear();
   main.innerHTML = carregando('Carregando a administração…');
   const [d, l, leads] = await Promise.all([api('admin.dados'), store.listas(), store.leads()]);
   if (!vivo()) return;
@@ -325,6 +330,7 @@ function ligarComissoes(main, l, leads) {
   const irFin = (atendente) => {
     Object.assign(finF, { tipo: 'Comissão', atendente, situacao: '', busca: '' });
     aba = 'financeiro';
+    finVista = 'pagar';
     history.replaceState(null, '', '#/admin/financeiro');
     desenhar(main, l, leads);
     $('#aba-financeiro', main).focus();
@@ -336,6 +342,7 @@ function ligarComissoes(main, l, leads) {
 function lancamentosFiltrados() {
   const b = finF.busca.trim().toLowerCase();
   return fin.lancamentos.filter((x) => {
+    if (x.tipo === TIPO_REC) return false; // recebimentos têm a visão própria
     if (finF.tipo && x.tipo !== finF.tipo) return false;
     if (finF.atendente && x.atendente !== finF.atendente) return false;
     if (finF.situacao && x.situacao !== finF.situacao) return false;
@@ -384,7 +391,10 @@ function telaRegras() {
   const ingressos = ['Todos'].concat(fin.ingressos);
   return `<details class="painel adm-regras"${pendente ? ' open' : ''}>
     <summary><h3>Regras de devolução (edital)${pendente ? ' <span class="preencher">[PREENCHER]</span>' : ''}</h3></summary>
-    <p class="suave">Para cada desistência vale a <strong>1ª regra cuja data-limite é igual ou posterior à data da desistência</strong>;
+    <p><strong>Regra fixa (vale antes do edital):</strong> matrícula feita online — qualquer canal de origem, exceto Balcão —
+      com desistência em até <strong>7 dias úteis</strong> após o pagamento da matrícula (data da matrícula) tem devolução de <strong>100%</strong>.
+      Dias úteis = segunda a sexta; feriados não são descontados.</p>
+    <p class="suave">Fora desse caso, para cada desistência vale a <strong>1ª regra cuja data-limite é igual ou posterior à data da desistência</strong>;
       o % é aplicado sobre o valor recebido na matrícula. Regras de um curso/ingresso específico têm prioridade sobre “Todos”.
       Desistência depois da última data fica <span class="preencher">[PREENCHER]</span> — se o edital disser que não há devolução, crie uma regra com 0%.
       Use exatamente as datas e percentuais do edital.</p>
@@ -409,13 +419,184 @@ function telaRegras() {
   </details>`;
 }
 
+const TIPO_REC = 'Matrícula recebida';
+const VISTAS_FIN = [
+  { id: 'receber', rotulo: 'Matrículas recebidas' },
+  { id: 'pagar', rotulo: 'Comissões e devoluções' },
+  { id: 'fluxo', rotulo: 'Fluxo de caixa' }
+];
+const sem = (n) => (n ? `<span class="kpi-sub"><span class="preencher">+${n} sem valor</span></span>` : '');
+const diaBR = (s) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '');
+const hojeSP = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const mesBR = (k) => `${MESES[Number(k.slice(5, 7)) - 1]}/${k.slice(0, 4)}`;
+const soma = (arr) => Math.round(arr.reduce((s, x) => s + (x.valor || 0), 0) * 100) / 100;
+const comSinal = (v) => `<span class="${v < 0 ? 'negativo' : ''}">${v < 0 ? '−' : ''}${esc(moeda(Math.abs(v)))}</span>`;
+
 function telaFinanceiro(l) {
+  const corpo = { receber: telaRecebimentos, pagar: telaPagar, fluxo: telaFluxo }[finVista](l);
+  return `
+    <h2>Financeiro</h2>
+    <div class="segmentado" role="radiogroup" aria-label="Visão do financeiro">
+      ${VISTAS_FIN.map((v) => `<button type="button" role="radio" aria-checked="${v.id === finVista}" data-vista="${v.id}">${esc(v.rotulo)}</button>`).join('')}
+    </div>
+    ${corpo}`;
+}
+
+// ---- Matrículas recebidas: conciliação / confirmação bancária ---------------
+function recebimentosFiltrados() {
+  const b = recF.busca.trim().toLowerCase();
+  return fin.lancamentos.filter((x) => {
+    if (x.tipo !== TIPO_REC) return false;
+    if (recF.situacao && x.situacao !== recF.situacao) return false;
+    if (recF.curso && x.curso !== recF.curso) return false;
+    if (b && ![x.aluno, x.lead, x.id].join(' ').toLowerCase().includes(b)) return false;
+    return true;
+  }).sort((a, c) => (a.situacao === 'Pendente' ? 0 : 1) - (c.situacao === 'Pendente' ? 0 : 1) ||
+    (c.previsto || '').localeCompare(a.previsto || '') || c.id.localeCompare(a.id));
+}
+
+/** Estado exibido de um recebimento: rascunho (não salvo) ou o que está gravado. */
+function estadoConc(x) {
+  const r = conc.get(x.id);
+  return r || { confirmado: x.situacao === 'Efetivado', data: x.dataPagamento || '' };
+}
+
+function telaRecebimentos() {
+  const todos = fin.lancamentos.filter((x) => x.tipo === TIPO_REC && x.situacao !== 'Cancelado');
+  const conf = todos.filter((x) => x.situacao === 'Efetivado');
+  const aConf = todos.filter((x) => x.situacao !== 'Efetivado');
+  const lista = recebimentosFiltrados();
+  const mostrados = lista.slice(0, 300);
+  const nRasc = conc.size;
+  const situacoes = [{ valor: 'Pendente', rotulo: 'A confirmar' }, { valor: 'Efetivado', rotulo: 'Confirmado no banco' }, { valor: 'Cancelado', rotulo: 'Cancelado' }];
+  const linha = (x) => {
+    const e = estadoConc(x);
+    const cancelado = x.situacao === 'Cancelado';
+    const mudou = conc.has(x.id);
+    return `<tr class="${cancelado ? 'fin-cancelado' : ''}${mudou ? ' conc-mudou' : ''}">
+      <td class="conc-check"><input type="checkbox" data-conc="${esc(x.id)}" ${e.confirmado ? 'checked' : ''} ${cancelado ? 'disabled' : ''}
+        aria-label="Recebimento de ${esc(x.aluno)} confirmado no banco"></td>
+      <th scope="row"><a href="#/lead/${encodeURIComponent(x.lead)}">${esc(x.aluno)}</a><br><span class="suave">${esc(x.id)} · ${esc(x.lead)}</span></th>
+      <td>${cursoTag(x.curso, x.ingresso)}</td>
+      <td>${esc(diaBR(x.previsto)) || '<span class="suave">—</span>'}</td>
+      <td>${reais(x.valor)}${x.manual ? ' <span class="suave" title="Valor digitado pelo gestor">(manual)</span>' : ''}</td>
+      <td><input type="date" class="conc-data" data-conc-data="${esc(x.id)}" value="${esc(e.data)}" ${cancelado || !e.confirmado ? 'disabled' : ''}
+        aria-label="Data do crédito no banco — ${esc(x.aluno)}"></td>
+      <td>${cancelado ? situacaoTag('Cancelado') : e.confirmado ? '<span class="status status-bom"><span aria-hidden="true">✓</span> Confirmado</span>' : '<span class="status status-aviso"><span aria-hidden="true">▲</span> A confirmar</span>'}${mudou ? '<br><span class="suave">(não salvo)</span>' : ''}</td>
+      <td class="suave">${esc(x.atendenteNome)}</td>
+    </tr>`;
+  };
+  return `
+    <p class="suave">Valores de matrícula informados na ficha dos alunos (campo “Valor recebido na matrícula”). Marque a caixa quando o crédito
+      aparecer no extrato do banco e informe a data do crédito; depois clique em <strong>Salvar conciliação</strong>. Desmarcar volta para “a confirmar”.</p>
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-rotulo">Recebido nas matrículas (${todos.length})</span><span class="kpi-valor">${esc(moeda(soma(todos)))}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Confirmado no banco (${conf.length})</span><span class="kpi-valor">${esc(moeda(soma(conf)))}</span></div>
+      <div class="kpi${aConf.length ? ' kpi-alerta' : ''}"><span class="kpi-rotulo">A confirmar (${aConf.length})</span><span class="kpi-valor">${esc(moeda(soma(aConf)))}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Matriculados sem valor na ficha</span><span class="kpi-valor">${fin.matriculadosSemValor || 0}</span>
+        ${fin.matriculadosSemValor ? '<span class="kpi-sub"><span class="preencher">informe o valor na ficha</span></span>' : ''}</div>
+    </div>
+    <div class="filtros">
+      <label>Situação<select data-rf="situacao">${opcoes(situacoes, recF.situacao, 'Todas')}</select></label>
+      <label>Curso<select data-rf="curso">${opcoes(fin.cursosNomes, recF.curso, 'Todos')}</select></label>
+      <label>Buscar aluno, ID do lead ou lançamento<input type="search" data-rf="busca" value="${esc(recF.busca)}" autocomplete="off"></label>
+    </div>
+    <p class="suave" role="status">${lista.length} recebimento(s)${lista.length > 300 ? ' — mostrando os 300 primeiros (a confirmar primeiro)' : ''}.</p>
+    ${lista.length ? `<form id="form-conc" novalidate>
+      <div class="tabela-rolagem"><table class="dash-tabela adm-tabela conc-tabela">
+        <caption class="sr">Matrículas recebidas e confirmação bancária</caption>
+        <thead><tr>
+          <th scope="col" class="conc-check"><input type="checkbox" data-conc-todos="" aria-label="Marcar todos os recebimentos listados como confirmados"></th>
+          <th scope="col">Aluno</th><th scope="col">Curso</th><th scope="col">Data da matrícula</th><th scope="col">Valor</th>
+          <th scope="col">Data do crédito</th><th scope="col">Conciliação</th><th scope="col">Responsável</th>
+        </tr></thead>
+        <tbody>${mostrados.map(linha).join('')}</tbody>
+      </table></div>
+      <div class="acoes-form conc-acoes">
+        <span role="status" class="suave">${nRasc ? `<strong>${nRasc}</strong> alteração(ões) não salva(s).` : 'Nenhuma alteração pendente.'}</span>
+        <button type="submit" class="btn btn-primario" ${nRasc ? '' : 'disabled'}>Salvar conciliação</button>
+        <button type="button" class="btn btn-texto" data-acao="descartar-conc" ${nRasc ? '' : 'disabled'}>Descartar</button>
+      </div>
+    </form>` : `<p class="vazio">Nenhum recebimento com esses filtros. Eles aparecem quando a ficha do aluno tem o “Valor recebido na matrícula”.</p>`}`;
+}
+
+// ---- Fluxo de caixa: entradas (matrículas) e saídas (comissões, devoluções) por mês ----
+function fluxoCaixa() {
+  const proj = fluxoF.modo === 'projetado';
+  const meses = new Map();
+  let semValor = 0;
+  const balde = (k) => meses.get(k) || meses.set(k, { ent: 0, com: 0, dev: 0 }).get(k);
+  fin.lancamentos.forEach((x) => {
+    if (x.situacao === 'Cancelado') return;
+    if (fluxoF.curso && x.curso !== fluxoF.curso) return;
+    const realizado = x.situacao === 'Efetivado';
+    if (!realizado && !proj) return;
+    if (x.valor === null) { semValor++; return; }
+    const dia = realizado ? x.dataPagamento : x.previsto;
+    const b = balde(dia ? dia.slice(0, 7) : 'sem');
+    if (x.tipo === TIPO_REC) b.ent += x.valor; else if (x.tipo === 'Comissão') b.com += x.valor; else b.dev += x.valor;
+  });
+  const chaves = [...meses.keys()].sort((a, b) => (a === 'sem') - (b === 'sem') || a.localeCompare(b));
+  let acum = 0;
+  const linhas = chaves.map((k) => {
+    const b = meses.get(k);
+    const saldo = Math.round((b.ent - b.com - b.dev) * 100) / 100;
+    acum = Math.round((acum + saldo) * 100) / 100;
+    return { k, ...b, saldo, acum };
+  });
+  return { linhas, semValor };
+}
+
+function telaFluxo() {
+  const ativos = fin.lancamentos.filter((x) => x.situacao !== 'Cancelado' && (!fluxoF.curso || x.curso === fluxoF.curso));
+  const de = (tipo, efet) => ativos.filter((x) => (tipo === 'saida' ? x.tipo !== TIPO_REC : x.tipo === TIPO_REC) && (x.situacao === 'Efetivado') === efet);
+  const entConf = soma(de('entrada', true)), entAConf = soma(de('entrada', false));
+  const saiPaga = soma(de('saida', true)), saiAPagar = soma(de('saida', false));
+  const { linhas, semValor } = fluxoCaixa();
+  const proj = fluxoF.modo === 'projetado';
+  const tot = linhas.reduce((t, r) => ({ ent: t.ent + r.ent, com: t.com + r.com, dev: t.dev + r.dev }), { ent: 0, com: 0, dev: 0 });
+  const totSaldo = Math.round((tot.ent - tot.com - tot.dev) * 100) / 100;
+  return `
+    <p class="suave"><strong>Entradas</strong>: matrículas recebidas. <strong>Saídas</strong>: comissões e devoluções.
+      Cada valor entra no mês da data em que o dinheiro se moveu: para o que já foi confirmado ou pago, a data do crédito ou do pagamento.
+      Para o que está pendente, a data da matrícula (entradas) ou a data prevista de pagamento (saídas).
+      Pendentes sem data prevista ficam na linha “Sem data prevista”. Lançamentos cancelados não entram.</p>
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-rotulo">Entradas confirmadas no banco</span><span class="kpi-valor">${esc(moeda(entConf))}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Entradas a confirmar</span><span class="kpi-valor">${esc(moeda(entAConf))}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Saídas pagas</span><span class="kpi-valor">${esc(moeda(saiPaga))}</span></div>
+      <div class="kpi${saiAPagar > 0 ? ' kpi-alerta' : ''}"><span class="kpi-rotulo">Saídas a pagar</span><span class="kpi-valor">${esc(moeda(saiAPagar))}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Saldo realizado</span><span class="kpi-valor">${comSinal(Math.round((entConf - saiPaga) * 100) / 100)}</span></div>
+      <div class="kpi"><span class="kpi-rotulo">Saldo projetado</span><span class="kpi-valor">${comSinal(Math.round((entConf + entAConf - saiPaga - saiAPagar) * 100) / 100)}</span></div>
+    </div>
+    <div class="filtros">
+      <div class="segmentado" role="radiogroup" aria-label="O que entra no fluxo">
+        <button type="button" role="radio" data-fluxo-modo="realizado" aria-checked="${!proj}">Só realizado</button>
+        <button type="button" role="radio" data-fluxo-modo="projetado" aria-checked="${proj}">Realizado + a realizar</button>
+      </div>
+      <label>Curso<select data-fluxo-curso="">${opcoes(fin.cursosNomes, fluxoF.curso, 'Todos')}</select></label>
+    </div>
+    ${semValor ? `<p class="aviso" role="note">${semValor} lançamento(s) pendente(s) ainda sem valor <span class="preencher">[PREENCHER]</span> ficaram fora do fluxo.</p>` : ''}
+    ${linhas.length ? `<div class="tabela-rolagem"><table class="dash-tabela adm-tabela fluxo-tabela">
+      <caption class="sr">Fluxo de caixa por mês — ${proj ? 'realizado e a realizar' : 'só realizado'}</caption>
+      <thead><tr><th scope="col">Mês</th><th scope="col">Entradas (matrículas)</th><th scope="col">Saídas: comissões</th>
+        <th scope="col">Saídas: devoluções</th><th scope="col">Saldo do mês</th><th scope="col">Saldo acumulado</th></tr></thead>
+      <tbody>${linhas.map((r) => `<tr>
+        <th scope="row">${r.k === 'sem' ? 'Sem data prevista' : esc(mesBR(r.k))}</th>
+        <td>${esc(moeda(r.ent))}</td><td>${r.com ? '−' + esc(moeda(r.com)) : esc(moeda(0))}</td><td>${r.dev ? '−' + esc(moeda(r.dev)) : esc(moeda(0))}</td>
+        <td>${comSinal(r.saldo)}</td><td><strong>${comSinal(r.acum)}</strong></td></tr>`).join('')}</tbody>
+      <tfoot><tr><th scope="row">Total</th><td>${esc(moeda(tot.ent))}</td><td>${tot.com ? '−' : ''}${esc(moeda(tot.com))}</td><td>${tot.dev ? '−' : ''}${esc(moeda(tot.dev))}</td>
+        <td><strong>${comSinal(totSaldo)}</strong></td><td></td></tr></tfoot>
+    </table></div>` : '<p class="vazio">Ainda não há valores para o fluxo de caixa com esses filtros.</p>'}`;
+}
+
+// ---- Comissões e devoluções (pagamentos) -----------------------------------
+function telaPagar(l) {
   const lista = lancamentosFiltrados();
   const t = totaisFin();
   const ats = fin.comissoes.filter((a) => a.email).map((a) => ({ valor: a.email, rotulo: a.nome }));
-  const sem = (n) => (n ? `<span class="kpi-sub"><span class="preencher">+${n} sem valor</span></span>` : '');
   return `
-    <h2>Financeiro</h2>
     <p class="suave">Pagamentos que a faculdade deve fazer: <strong>comissões</strong> dos atendentes (uma por matrícula) e <strong>devoluções</strong> a alunos desistentes.
       Os lançamentos são gerados sozinhos a partir das matrículas e desistências; aqui você marca a data e se o pagamento foi efetivado.</p>
     <div class="kpis">
@@ -449,6 +630,89 @@ async function salvarFin(botao, acao, payload, main, l, leads, msg) {
 }
 
 function ligarFinanceiro(main, l, leads) {
+  $$('[data-vista]', main).forEach((b) => b.addEventListener('click', () => {
+    if (finVista === 'receber' && b.dataset.vista !== 'receber' && conc.size &&
+      !confirm(`Há ${conc.size} alteração(ões) de conciliação não salva(s). Sair desta visão e descartá-las?`)) return;
+    if (b.dataset.vista !== 'receber') conc.clear();
+    finVista = b.dataset.vista;
+    desenhar(main, l, leads);
+    $(`[data-vista="${finVista}"]`, main).focus();
+  }));
+  ({ receber: ligarRecebimentos, pagar: ligarPagar, fluxo: ligarFluxo })[finVista](main, l, leads);
+}
+
+function ligarRecebimentos(main, l, leads) {
+  $$('[data-rf]', main).forEach((s) => s.addEventListener(s.tagName === 'INPUT' ? 'input' : 'change', () => {
+    recF[s.dataset.rf] = s.value;
+    const foco = s.tagName === 'INPUT' ? s.selectionStart : null;
+    desenhar(main, l, leads);
+    if (foco !== null) { const i = $('[data-rf="busca"]', main); i.focus(); i.setSelectionRange(foco, foco); }
+  }));
+  const porId = new Map(fin.lancamentos.map((x) => [x.id, x]));
+  /** Guarda o rascunho só se for diferente do que está gravado. */
+  const marcar = (id, confirmado, dataCredito) => {
+    const x = porId.get(id);
+    const gravado = { confirmado: x.situacao === 'Efetivado', data: x.dataPagamento || '' };
+    const novo = { confirmado, data: confirmado ? dataCredito : '' };
+    if (novo.confirmado === gravado.confirmado && (!novo.confirmado || novo.data === gravado.data)) conc.delete(id);
+    else conc.set(id, novo);
+  };
+  const redesenhar = (focoSel) => { desenhar(main, l, leads); const el = focoSel && $(focoSel, main); if (el) el.focus(); };
+  $$('[data-conc]', main).forEach((c) => c.addEventListener('change', () => {
+    const id = c.dataset.conc;
+    const atual = estadoConc(porId.get(id));
+    // ao marcar, sugere a data da matrícula (ou hoje); o financeiro ajusta para a data do crédito no extrato
+    marcar(id, c.checked, c.checked ? (atual.data || porId.get(id).previsto || hojeSP()) : '');
+    redesenhar(`[data-conc="${CSS.escape(id)}"]`);
+  }));
+  $$('[data-conc-data]', main).forEach((d) => d.addEventListener('change', () => {
+    marcar(d.dataset.concData, true, d.value);
+    redesenhar(`[data-conc-data="${CSS.escape(d.dataset.concData)}"]`);
+  }));
+  const todos = $('[data-conc-todos]', main);
+  if (todos) {
+    const caixas = $$('[data-conc]:not(:disabled)', main);
+    todos.checked = caixas.length > 0 && caixas.every((c) => c.checked);
+    todos.indeterminate = !todos.checked && caixas.some((c) => c.checked);
+    todos.addEventListener('change', () => {
+      caixas.forEach((c) => {
+        const x = porId.get(c.dataset.conc);
+        marcar(x.id, todos.checked, todos.checked ? (estadoConc(x).data || x.previsto || hojeSP()) : '');
+      });
+      redesenhar('[data-conc-todos]');
+    });
+  }
+  const descartar = $('[data-acao="descartar-conc"]', main);
+  if (descartar) descartar.addEventListener('click', () => { conc.clear(); redesenhar(); toast('Alterações de conciliação descartadas.'); });
+  const form = $('#form-conc', main);
+  if (form) form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const itens = [...conc.entries()].map(([id, e]) => ({ id, confirmado: e.confirmado, data: e.data }));
+    const semData = itens.find((i) => i.confirmado && !i.data);
+    if (semData) {
+      toast('Informe a data do crédito no banco de todos os recebimentos marcados.', 'erro');
+      const d = $(`[data-conc-data="${CSS.escape(semData.id)}"]`, main); if (d) d.focus();
+      return;
+    }
+    const salvos = new Map(conc);
+    conc.clear();
+    const ok = await salvarFin(form.querySelector('[type="submit"]'), 'admin.conciliarRecebimentos', { itens }, main, l, leads,
+      `Conciliação salva (${itens.length} recebimento(s)).`);
+    if (!ok) { salvos.forEach((v, k) => conc.set(k, v)); }
+  });
+}
+
+function ligarFluxo(main, l, leads) {
+  $$('[data-fluxo-modo]', main).forEach((b) => b.addEventListener('click', () => {
+    fluxoF.modo = b.dataset.fluxoModo;
+    desenhar(main, l, leads);
+    $(`[data-fluxo-modo="${fluxoF.modo}"]`, main).focus();
+  }));
+  const c = $('[data-fluxo-curso]', main);
+  c.addEventListener('change', () => { fluxoF.curso = c.value; desenhar(main, l, leads); $('[data-fluxo-curso]', main).focus(); });
+}
+
+function ligarPagar(main, l, leads) {
   $$('[data-ff]', main).forEach((s) => s.addEventListener(s.tagName === 'INPUT' ? 'input' : 'change', () => {
     finF[s.dataset.ff] = s.value;
     const foco = s.tagName === 'INPUT' ? s.selectionStart : null;
