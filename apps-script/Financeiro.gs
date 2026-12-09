@@ -1,9 +1,11 @@
 /**
  * Faculdade Gaia — CRM de Captação · Fase 5: Financeiro (só gestor)
  * ---------------------------------------------------------------------------
- * Aba "Financeiro": um lançamento por obrigação de pagamento da faculdade.
- *   - Comissão: gerada para o atendente responsável quando o lead chega a "Matriculado".
- *   - Devolução: gerada para o aluno quando o lead vira "Desistente".
+ * Aba "Financeiro": um lançamento por entrada ou saída de dinheiro ligada à captação.
+ *   - Matrícula recebida (entrada): gerada quando o lead tem "Valor recebido na matrícula"; o financeiro
+ *     confirma o crédito no banco (conciliação) — situação Efetivado + data do crédito.
+ *   - Comissão (saída): gerada para o atendente responsável quando o lead chega a "Matriculado".
+ *   - Devolução (saída): gerada para o aluno quando o lead vira "Desistente".
  * O valor é calculado pelas regras da planilha (regra de comissão na Config; regras de devolução
  * do edital na aba "Regras de devolução"). Enquanto a regra estiver [PREENCHER], o valor fica
  * vazio — o CRM não inventa valor. O gestor pode digitar o valor à mão (fica marcado como manual).
@@ -27,12 +29,23 @@ const REGRA_DEV_COLS = {
 };
 const TIPO_COMISSAO = 'Comissão';
 const TIPO_DEVOLUCAO = 'Devolução';
+const TIPO_RECEBIMENTO = 'Matrícula recebida';
+const TIPOS_FIN = [TIPO_RECEBIMENTO, TIPO_COMISSAO, TIPO_DEVOLUCAO];
+const BASE_RECEBIMENTO = 'Valor recebido na matrícula (ficha do lead)';
 const SIT_PENDENTE = 'Pendente';
 const SIT_EFETIVADO = 'Efetivado';
 const SIT_CANCELADO = 'Cancelado';
 const SITUACOES_FIN = [SIT_PENDENTE, SIT_EFETIVADO, SIT_CANCELADO];
 const BASE_MANUAL = 'Valor informado pelo gestor';
 const TODOS = 'Todos';
+
+// Regra FIXA de devolução (vale antes das regras do edital): matrícula feita online — qualquer canal de
+// origem que não seja "Balcão" — com desistência em até 7 dias úteis após o pagamento da matrícula
+// ("Data da matrícula") devolve 100% do valor recebido. Dias úteis = segunda a sexta (feriados não são
+// descontados). Fora desse prazo, ou matrícula de balcão, valem as regras da aba "Regras de devolução".
+const DEV_FIXA_DIAS_UTEIS = 7;
+const DEV_FIXA_PCT = 1;
+const DEV_FIXA_CANAL_PRESENCIAL = 'Balcão';
 
 // ----------------------------------------------------------------------------
 // Regras (lidas da planilha)
@@ -85,8 +98,42 @@ function lerRegrasDevolucao_() {
   });
 }
 
+/** Soma n dias úteis (segunda a sexta) a um dia 'yyyy-MM-dd'; devolve 'yyyy-MM-dd'. */
+function somarDiasUteis_(dia, n) {
+  const d = new Date(Date.UTC(+dia.slice(0, 4), +dia.slice(5, 7) - 1, +dia.slice(8, 10)));
+  let k = 0;
+  while (k < n) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const w = d.getUTCDay();
+    if (w !== 0 && w !== 6) k++;
+  }
+  return d.toISOString().slice(0, 10);
+}
+
 /**
- * Devolução de um desistente: % da regra cuja data-limite é a 1ª igual ou posterior à data da desistência.
+ * Regra fixa: matrícula online (canal ≠ Balcão) com desistência em até 7 dias úteis após o pagamento
+ * da matrícula = devolução de 100%. Devolve null quando a regra não se aplica (segue para o edital).
+ */
+function devolucaoFixa_(lead, valorPago, d) {
+  if (norm_(lead.origem) === norm_(DEV_FIXA_CANAL_PRESENCIAL)) return null;
+  const pg = lead.dataMatricula instanceof Date ? lead.dataMatricula : parseData_(lead.dataMatricula);
+  if (!pg) {
+    return { valor: null, base: '[PREENCHER: data do pagamento da matrícula — matrícula online tem devolução de 100% ' +
+      'se a desistência for em até ' + DEV_FIXA_DIAS_UTEIS + ' dias úteis após o pagamento]' };
+  }
+  const limite = somarDiasUteis_(diaSP_(pg), DEV_FIXA_DIAS_UTEIS);
+  if (diaSP_(d) > limite) return null;
+  const limiteTxt = limite.slice(8, 10) + '/' + limite.slice(5, 7) + '/' + limite.slice(0, 4);
+  return {
+    valor: Math.round(valorPago * DEV_FIXA_PCT * 100) / 100,
+    base: Math.round(DEV_FIXA_PCT * 100) + '% de ' + fmtMoeda_(valorPago) + ' (regra fixa: matrícula online, desistência em ' +
+      fmtDia_(d) + ' — até ' + DEV_FIXA_DIAS_UTEIS + ' dias úteis após o pagamento em ' + fmtDia_(pg) + ', prazo até ' + limiteTxt + ')'
+  };
+}
+
+/**
+ * Devolução de um desistente. Primeiro a regra fixa (online, até 7 dias úteis = 100%); senão, o % da
+ * regra do edital cuja data-limite é a 1ª igual ou posterior à data da desistência.
  * Regras do curso/ingresso do aluno têm prioridade sobre as de "Todos".
  */
 function calcDevolucao_(lead, regras) {
@@ -94,6 +141,8 @@ function calcDevolucao_(lead, regras) {
   const d = lead.dataDesistencia instanceof Date ? lead.dataDesistencia : parseData_(lead.dataDesistencia);
   if (valorPago === null) return { valor: null, base: '[PREENCHER: valor recebido na matrícula]' };
   if (!d) return { valor: null, base: '[PREENCHER: data da desistência]' };
+  const fixa = devolucaoFixa_(lead, valorPago, d);
+  if (fixa) return fixa;
   const validas = regras.filter(function (r) {
     return r.ate && r.pct !== null && (r.curso === TODOS || r.curso === lead.curso) &&
       (r.ingresso === TODOS || r.ingresso === lead.ingresso);
@@ -139,10 +188,12 @@ function sincronizarFinanceiro_(u) {
     existe[String(val_(tf, r, 'lead')) + '|' + String(val_(tf, r, 'tipo')) + '|' + refTxt_(val_(tf, r, 'ref'))] = true;
   });
   const refComissao = function () { return 'Matrícula'; };
+  const refRecebimento = function () { return 'Matrícula'; };
   const refDevolucao = function (l) {
     const d = l.dataDesistencia instanceof Date ? l.dataDesistencia : parseData_(l.dataDesistencia);
     return 'Desistência ' + (d ? fmtDia_(d) : 's/ data');
   };
+  const dataMat = function (l) { return parseData_(l.dataMatricula) || ''; };
 
   // 1) recalcula/cancela pendentes
   let alterados = 0;
@@ -152,6 +203,29 @@ function sincronizarFinanceiro_(u) {
     if (!lead) return;
     const tipo = String(val_(tf, r, 'tipo'));
     const id = String(val_(tf, r, 'id'));
+    if (tipo === TIPO_RECEBIMENTO) {
+      const vLead = numOuNulo_(lead.valorMatricula);
+      if (vLead === null) {
+        const obs = (String(val_(tf, r, 'obs') || '') + ' Cancelado automaticamente em ' + fmtDia_(agora) +
+          ': o valor recebido foi retirado da ficha do lead.').trim();
+        escreverLinha_(tf, i + 2, { situacao: SIT_CANCELADO, obs: obs, atualizadoEm: agora, atualizadoPor: u.email });
+        logs.push({ usuario: u.email, lead: lead.id, acao: 'financeiro.cancelar', campo: id + ' · Situação', antes: SIT_PENDENTE, depois: SIT_CANCELADO });
+        alterados++;
+        return;
+      }
+      const muda = {};
+      if (String(val_(tf, r, 'base')) !== BASE_MANUAL && !igual_(val_(tf, r, 'valor'), vLead)) {
+        logs.push({ usuario: u.email, lead: lead.id, acao: 'financeiro.recalcular', campo: id + ' · Valor (R$)', antes: txt_(val_(tf, r, 'valor')), depois: txt_(vLead) });
+        muda.valor = vLead;
+      }
+      if (diaOuVazio_(val_(tf, r, 'previsto')) !== diaOuVazio_(dataMat(lead))) muda.previsto = dataMat(lead);
+      if (Object.keys(muda).length) {
+        muda.atualizadoEm = agora; muda.atualizadoPor = u.email;
+        escreverLinha_(tf, i + 2, muda);
+        alterados++;
+      }
+      return;
+    }
     if (tipo === TIPO_DEVOLUCAO && lead.etapa !== ETAPA_DESISTENTE) {
       const obs = (String(val_(tf, r, 'obs') || '') + ' Cancelado automaticamente em ' + fmtDia_(agora) +
         ': o aluno saiu de "Desistente".').trim();
@@ -181,6 +255,10 @@ function sincronizarFinanceiro_(u) {
     const l = porId[id];
     const matriculou = l.etapa === ETAPA_GANHO || (l.dataMatricula instanceof Date && l.etapa === ETAPA_DESISTENTE);
     const linhas = [];
+    const vMat = numOuNulo_(l.valorMatricula);
+    if (vMat !== null && !existe[id + '|' + TIPO_RECEBIMENTO + '|' + refRecebimento()]) {
+      linhas.push([TIPO_RECEBIMENTO, { valor: vMat, base: BASE_RECEBIMENTO }, refRecebimento(), dataMat(l)]);
+    }
     if (matriculou && !existe[id + '|' + TIPO_COMISSAO + '|' + refComissao()]) {
       linhas.push([TIPO_COMISSAO, calcComissao_(l, reg, marketplace), refComissao()]);
     }
@@ -190,7 +268,7 @@ function sincronizarFinanceiro_(u) {
     linhas.forEach(function (x) {
       const o = {
         id: novoId(), tipo: x[0], lead: id, ref: x[2], atendente: String(l.responsavel || '').toLowerCase(), curso: l.curso,
-        ingresso: l.ingresso, valor: x[1].valor === null ? '' : x[1].valor, base: x[1].base, previsto: '',
+        ingresso: l.ingresso, valor: x[1].valor === null ? '' : x[1].valor, base: x[1].base, previsto: x[3] || '',
         dataPagamento: '', situacao: SIT_PENDENTE, obs: '', criadoEm: agora, atualizadoEm: agora,
         atualizadoPor: u.email, teste: l.teste === 'Sim' ? 'Sim' : ''
       };
@@ -236,9 +314,12 @@ function montarFinanceiro_(sinc) {
   const tf = tabela_(ABA_FIN, FIN_COLS);
   const tl = tabela_(ABA.LEADS, LEAD_COLS);
   const leads = {};
+  let matriculadosSemValor = 0;
   tl.rows.forEach(function (r) {
     const id = String(val_(tl, r, 'id'));
-    if (id) leads[id] = { nome: String(val_(tl, r, 'nome')), etapa: String(val_(tl, r, 'etapa')) };
+    if (!id) return;
+    leads[id] = { nome: String(val_(tl, r, 'nome')), etapa: String(val_(tl, r, 'etapa')) };
+    if (leads[id].etapa === ETAPA_GANHO && numOuNulo_(val_(tl, r, 'valorMatricula')) === null) matriculadosSemValor++;
   });
   const nomes = mapaNomes_();
   const nomeAt = function (e) { const n = nomes[e]; return n && !/PREENCHER/i.test(n) ? n : e; };
@@ -292,6 +373,8 @@ function montarFinanceiro_(sinc) {
     cursosNomes: unicos_(ctx.cursos.map(function (c) { return c.curso; })),
     ingressos: unicos_(ctx.cursos.map(function (c) { return c.ingresso; }).filter(String)),
     situacoes: SITUACOES_FIN,
+    tipos: { recebimento: TIPO_RECEBIMENTO, comissao: TIPO_COMISSAO, devolucao: TIPO_DEVOLUCAO },
+    matriculadosSemValor: matriculadosSemValor,
     sincronizacao: sinc || { gerados: 0, alterados: 0 }
   };
 }
@@ -349,6 +432,61 @@ function acaoAdminSalvarLancamento_(u, p) {
       registrarLog_(logs);
       SpreadsheetApp.flush();
     }
+  } finally {
+    lock.releaseLock();
+  }
+  return acaoAdminFinanceiro_(u);
+}
+
+// ----------------------------------------------------------------------------
+// admin.conciliarRecebimentos — confirmação bancária das matrículas recebidas (caixa de seleção)
+// payload: { itens: [{ id, confirmado (bool), data ('aaaa-mm-dd' = data do crédito no banco) }] }
+// Confirmado = situação Efetivado + data do crédito; desmarcar volta para Pendente.
+// ----------------------------------------------------------------------------
+function acaoAdminConciliarRecebimentos_(u, p) {
+  exigirGestor_(u);
+  const itens = Array.isArray(p.itens) ? p.itens : [];
+  if (!itens.length) throw erro_('Nenhuma alteração para salvar.');
+  if (itens.length > 500) throw erro_('Concilie no máximo 500 recebimentos por vez.');
+  const lock = travar_();
+  try {
+    const tf = tabela_(ABA_FIN, FIN_COLS);
+    const porId = {};
+    tf.rows.forEach(function (r, i) {
+      const id = String(val_(tf, r, 'id'));
+      if (id) porId[id] = { linha: i + 2, o: linhaParaObj_(tf, r, FIN_COLS, true) };
+    });
+    const agora = new Date();
+    const logs = [], gravar = [];
+    itens.forEach(function (it) {
+      const a = porId[String(it.id)];
+      if (!a) throw erro_('Lançamento ' + it.id + ' não encontrado.', 404);
+      const o = a.o;
+      if (String(o.tipo) !== TIPO_RECEBIMENTO) throw erro_(o.id + ' não é um recebimento de matrícula.');
+      if (String(o.situacao) === SIT_CANCELADO) throw erro_(o.id + ' está cancelado e não pode ser conciliado.');
+      let muda;
+      if (it.confirmado) {
+        const s = String(it.data || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw erro_(o.id + ': informe a data do crédito no banco.');
+        if (numOuNulo_(o.valor) === null) throw erro_(o.id + ': lançamento sem valor — informe o valor recebido.');
+        if (String(o.situacao) === SIT_EFETIVADO && diaOuVazio_(o.dataPagamento) === s) return;
+        muda = { situacao: SIT_EFETIVADO, dataPagamento: new Date(s + 'T12:00:00-03:00') };
+      } else {
+        if (String(o.situacao) !== SIT_EFETIVADO) return;
+        muda = { situacao: SIT_PENDENTE, dataPagamento: '' };
+      }
+      Object.keys(muda).forEach(function (k) {
+        if (igual_(o[k], muda[k])) return;
+        logs.push({ usuario: u.email, lead: String(o.lead), acao: 'admin.conciliacao', campo: o.id + ' · ' + tf.headers[tf.col[k]],
+          antes: txt_(o[k]), depois: txt_(muda[k]) });
+      });
+      muda.atualizadoEm = agora;
+      muda.atualizadoPor = u.email;
+      gravar.push({ linha: a.linha, muda: muda });
+    });
+    gravar.forEach(function (g) { escreverLinha_(tf, g.linha, g.muda); formatarFinanceiro_(tf, g.linha, 1); });
+    registrarLog_(logs);
+    if (gravar.length) SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
   }

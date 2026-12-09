@@ -154,6 +154,7 @@ const ACOES = {
   // Fase 5 (arquivo Financeiro.gs) — só gestor
   'admin.financeiro': function (u) { return acaoAdminFinanceiro_(u); },
   'admin.salvarLancamento': function (u, p) { return acaoAdminSalvarLancamento_(u, p); },
+  'admin.conciliarRecebimentos': function (u, p) { return acaoAdminConciliarRecebimentos_(u, p); },
   'admin.salvarRegrasDevolucao': function (u, p) { return acaoAdminSalvarRegrasDevolucao_(u, p); }
 };
 

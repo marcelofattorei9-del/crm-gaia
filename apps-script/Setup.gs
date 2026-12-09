@@ -263,7 +263,7 @@ function semearFinanceiro_(rel) {
   tf.sh.getRange(2, tf.col.situacao + 1, n, 1).setDataValidation(
     SpreadsheetApp.newDataValidation().requireValueInList(SITUACOES_FIN, true).build());
   tf.sh.getRange(2, tf.col.tipo + 1, n, 1).setDataValidation(
-    SpreadsheetApp.newDataValidation().requireValueInList([TIPO_COMISSAO, TIPO_DEVOLUCAO], true).build());
+    SpreadsheetApp.newDataValidation().requireValueInList(TIPOS_FIN, true).build());
   tf.sh.getRange(2, tf.col.ingresso + 1, n, 1).setNumberFormat('@');
   formatarFinanceiro_(tf, 2, n);
   if (tf.sh.getFrozenRows() < 1) tf.sh.setFrozenRows(1);

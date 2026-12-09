@@ -747,10 +747,33 @@ function testesFase5() {
   ok('lista "Motivo da desistência" existe', lista_('Motivo da desistência').length > 0);
   ok('abas Financeiro e Regras de devolução existem', !!ss_().getSheetByName(ABA_FIN) && !!ss_().getSheetByName(ABA_REGRAS_DEV));
   const A = { email: leadsT().filter(function (l) { return l.responsavel; })[0].responsavel, nome: 'A', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
-  ['admin.financeiro', 'admin.salvarLancamento', 'admin.salvarRegrasDevolucao'].forEach(function (a) {
+  ['admin.financeiro', 'admin.salvarLancamento', 'admin.salvarRegrasDevolucao', 'admin.conciliarRecebimentos'].forEach(function (a) {
     const e = falha(function () { ACOES[a](A, {}); });
     ok('atendente é barrado em ' + a, e && e.code === 403, e && e.message);
   });
+
+  // ---- regra fixa: matrícula online, desistência em até 7 dias úteis após o pagamento = 100%
+  // (cálculo puro, com datas fixas: pagamento na segunda 01/02/2027 → prazo até quarta 10/02/2027)
+  const dSP = function (dia) { return new Date(dia + 'T12:00:00-03:00'); };
+  const edital = [{ curso: TODOS, ingresso: TODOS, ate: dSP('2027-12-31'), pct: 0.5 }];
+  const lf = function (extra) {
+    const l = { curso: 'Direito', ingresso: 'Fev/2027', origem: 'Instagram', valorMatricula: 1000,
+      dataMatricula: dSP('2027-02-01'), dataDesistencia: dSP('2027-02-10') };
+    Object.keys(extra || {}).forEach(function (k) { l[k] = extra[k]; });
+    return calcDevolucao_(l, edital);
+  };
+  ok('dias úteis pulam o fim de semana (sexta + 1 = segunda)', somarDiasUteis_('2027-02-05', 1) === '2027-02-08');
+  ok('pagamento 01/02 + 7 dias úteis = 10/02', somarDiasUteis_('2027-02-01', DEV_FIXA_DIAS_UTEIS) === '2027-02-10');
+  let fx = lf();
+  ok('online, desistência no 7º dia útil: devolve 100%', fx.valor === 1000 && /regra fixa/.test(fx.base), fx.valor + ' · ' + fx.base);
+  fx = lf({ dataDesistencia: dSP('2027-02-11') });
+  ok('online, desistência no 8º dia útil: vale o edital (50%)', fx.valor === 500 && !/regra fixa/.test(fx.base), fx.valor + ' · ' + fx.base);
+  fx = lf({ origem: 'Balcão', dataDesistencia: dSP('2027-02-02') });
+  ok('balcão não tem a regra fixa: vale o edital (50%)', fx.valor === 500, fx.valor + ' · ' + fx.base);
+  fx = lf({ origem: 'Quero Bolsa' });
+  ok('marketplace conta como online (100%)', fx.valor === 1000, fx.valor);
+  fx = lf({ dataMatricula: '' });
+  ok('online sem data do pagamento: valor fica [PREENCHER]', fx.valor === null && /PREENCHER/.test(fx.base), fx.base);
 
   // ---- regras de devolução (guarda as atuais para devolver no fim)
   const regras0 = lerRegrasDevolucao_().filter(function (r) { return r.ate && r.pct !== null; }).map(function (r) {
@@ -780,7 +803,12 @@ function testesFase5() {
     e = falha(function () { desistir(alvo.id, { anotacao: '' }); });
     ok('Desistente exige anotação', e && /anotação/i.test(e.message), e && e.message);
 
-    // ---- desistência válida
+    // ---- desistência válida (origem Balcão: a regra fixa dos 7 dias úteis não se aplica e vale o edital)
+    const balcao = function (id) {
+      const t = tabela_(ABA.LEADS, LEAD_COLS);
+      escreverLinha_(t, acharLead_(t, id).linha, { origem: DEV_FIXA_CANAL_PRESENCIAL });
+    };
+    balcao(alvo.id);
     const antes = lead(alvo.id);
     const r = desistir(alvo.id, { valorMatricula: '1.000,00' });
     const dep = lead(alvo.id);
@@ -838,13 +866,39 @@ function testesFase5() {
     const c5 = montarFinanceiro_().lancamentos.filter(function (x) { return x.id === com.id; })[0];
     ok('sincronização não sobrescreve valor manual', c5.valor === 123.45);
 
+    // ---- matrículas recebidas: geração e conciliação bancária
+    const recT = montarFinanceiro_().lancamentos.filter(function (x) { return x.teste && x.tipo === TIPO_RECEBIMENTO && x.situacao !== SIT_CANCELADO; });
+    const comValor = leadsT().filter(function (l) { return numOuNulo_(l.valorMatricula) !== null; });
+    ok('gera um recebimento por lead com valor recebido na matrícula', recT.length === comValor.length, recT.length + ' × ' + comValor.length);
+    const recAlvo = recT.filter(function (x) { return x.lead === alvo.id; })[0];
+    ok('recebimento do desistente = R$ 1.000, a confirmar', recAlvo && recAlvo.valor === 1000 && recAlvo.situacao === SIT_PENDENTE,
+      recAlvo && recAlvo.valor + ' · ' + recAlvo.situacao);
+    e = falha(function () { acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recAlvo.id, confirmado: true, data: '' }] }); });
+    ok('confirmar no banco exige a data do crédito', e && /data do crédito/i.test(e.message), e && e.message);
+    e = falha(function () { acaoAdminConciliarRecebimentos_(G, { itens: [{ id: com.id, confirmado: true, data: diaMais(0) }] }); });
+    ok('conciliação só aceita recebimentos', e && /não é um recebimento/i.test(e.message), e && e.message);
+    e = falha(function () { acaoAdminConciliarRecebimentos_(A, { itens: [{ id: recAlvo.id, confirmado: true, data: diaMais(0) }] }); });
+    ok('atendente não concilia recebimentos', e && e.code === 403, e && e.message);
+    const nLogC = tabela_(ABA.LOG, LOG_COLS).rows.length;
+    const fc1 = acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recAlvo.id, confirmado: true, data: diaMais(0) }] });
+    const rc1 = fc1.lancamentos.filter(function (x) { return x.id === recAlvo.id; })[0];
+    ok('caixa marcada = Efetivado com a data do crédito', rc1.situacao === SIT_EFETIVADO && rc1.dataPagamento === diaMais(0));
+    ok('conciliação vai para o Log', tabela_(ABA.LOG, LOG_COLS).rows.length > nLogC);
+    const fc2 = acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recAlvo.id, confirmado: false }] });
+    const rc2 = fc2.lancamentos.filter(function (x) { return x.id === recAlvo.id; })[0];
+    ok('desmarcar volta para Pendente sem data', rc2.situacao === SIT_PENDENTE && !rc2.dataPagamento);
+    acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recAlvo.id, confirmado: true, data: diaMais(0) }] });
+
     // ---- saiu de Desistente: devolução pendente é cancelada
     const outro = leadsT().filter(function (l) { return l.id !== alvo.id && l.etapa === ETAPA_GANHO; })[0];
     if (outro) {
+      balcao(outro.id);
       desistir(outro.id, { valorMatricula: 600 });
       const f5 = acaoAdminFinanceiro_(G);
       const dv = f5.lancamentos.filter(function (x) { return x.lead === outro.id && x.tipo === TIPO_DEVOLUCAO; })[0];
       ok('segunda devolução calculada (80% de R$ 600 = R$ 480)', dv && dv.valor === 480, dv && dv.valor);
+      const rcO = f5.lancamentos.filter(function (x) { return x.lead === outro.id && x.tipo === TIPO_RECEBIMENTO && x.situacao === SIT_PENDENTE; })[0];
+      ok('recebimento pendente acompanha o valor da ficha (R$ 600)', rcO && rcO.valor === 600, rcO && rcO.valor);
       e = falha(function () { registrar(outro.id, { novaEtapa: ETAPA_GANHO, anotacao: '', resultado: 'Pediu retorno', proximaAcao: '', proximaData: '',
         dataMatricula: new Date().toISOString(), mensalidadePaga: 'Sim', ingresso: outro.ingresso }); });
       ok('sair de Desistente exige anotação', e && /anotação/i.test(e.message), e && e.message);
