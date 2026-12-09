@@ -355,3 +355,15 @@ li.adm-lead { cursor: default; }
 .fin-lista { list-style: none; padding: 0; display: grid; gap: .75rem; }
 .fin-cancelado { opacity: .7; }
 .adm-regras summary h3 { display: inline; }
+
+/* Financeiro: conciliação de matrículas recebidas e fluxo de caixa */
+.negativo { color: var(--alerta); }
+.conc-tabela td, .conc-tabela th { vertical-align: middle; }
+.conc-tabela .conc-check { width: 44px; text-align: center; }
+.conc-tabela input[type="checkbox"] { width: 22px; height: 22px; cursor: pointer; }
+.conc-tabela input[type="checkbox"]:disabled { cursor: not-allowed; }
+.conc-tabela .conc-data { min-height: 36px; padding: .2rem .4rem; }
+.conc-tabela tr.conc-mudou > * { background: rgba(0, 238, 238, .08); }
+.conc-tabela tr.conc-mudou > th:first-child, .conc-tabela tr.conc-mudou > .conc-check { box-shadow: inset 3px 0 0 var(--primaria); }
+.conc-acoes { position: sticky; bottom: 0; background: var(--fundo, #141414); padding: .6rem 0; align-items: center; flex-wrap: wrap; }
+.fluxo-tabela tfoot th, .fluxo-tabela tfoot td { border-top: 2px solid var(--borda); font-weight: 600; }
