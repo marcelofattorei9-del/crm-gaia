@@ -17,7 +17,7 @@ function desenhar(main, l, duplicados) {
   const r = rascunho;
   const cursos = (l.cursosAtivos || []).concat(['Ainda não sei']);
   const ingressos = (l.cursos || []).filter((c) => c.ativo && c.curso === r.curso).map((c) => c.ingresso);
-  const usuarios = (l.usuarios || []).filter((u) => u.perfil === 'Atendente' || u.perfil === 'Gestor')
+  const usuarios = (l.usuarios || []).filter((u) => u.ativo !== false)
     .map((u) => ({ valor: u.email, rotulo: u.nome && !/^\[PREENCHER/.test(u.nome) ? u.nome : u.email }));
   main.innerHTML = `
     <div class="cabecalho-tela"><h1>Novo lead</h1></div>

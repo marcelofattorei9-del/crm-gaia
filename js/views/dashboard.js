@@ -64,7 +64,7 @@ function corCurso(d, curso) {
 // ---------------------------------------------------------------------------
 function desenhar(main, d, vivo) {
   limparGraficos();
-  const gestor = d.perfil === 'Gestor';
+  const gestor = d.perfil === 'Gestor' || d.perfil === 'Acadêmico'; // vê a equipe (o financeiro só vem para o Gestor)
   const f = filtros;
   const cursos = ['Todos'].concat(d.opcoes.cursos);
   const atendOps = d.opcoes.atendentes.map((a) => ({ valor: a.email, rotulo: nomeUsuario(a.nome, a.email) }));

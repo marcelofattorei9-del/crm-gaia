@@ -48,7 +48,7 @@ function desenhar(main, l, todos) {
               <a href="#/lead/${encodeURIComponent(x.id)}" class="mini-nome">${esc(x.nome)}</a>
               <span>${x.etapa === 'Desistente' ? tagDesistente() + ' ' : ''}${cursoTag(x.curso, x.ingresso)} ${tempTag(x.temperatura)}</span>
               ${x.proximaData ? `<span class="${x.flags.atrasado ? 'alerta' : 'suave'}">${esc(dataCurta(x.proximaData))}</span>` : ''}
-              ${store.ehGestor() && x.responsavelNome ? `<span class="suave">${esc(x.responsavelNome)}</span>` : ''}
+              ${store.ehAcademico() && x.responsavelNome ? `<span class="suave">${esc(x.responsavelNome)}</span>` : ''}
               <label class="sr" for="mv-${esc(x.id)}">Mover ${esc(x.nome)} para</label>
               <select id="mv-${esc(x.id)}" class="mover" data-mover="${esc(x.id)}">
                 ${opcoes(l.etapas.filter((e) => e !== et), '', 'Mover para…')}

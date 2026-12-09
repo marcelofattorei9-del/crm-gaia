@@ -17,7 +17,7 @@ function aberto(x) { return !etapaFechada(x.etapa); }
 
 function filtrar(todos) {
   const eu = (store.usuario().email || '').toLowerCase();
-  const gestor = store.ehGestor();
+  const gestor = store.ehAcademico(); // Acadêmico também vê a agenda da equipe
   const curso = store.filtroCurso();
   return todos.filter((x) => {
     if (!aberto(x)) return false;
@@ -81,7 +81,7 @@ function desenhar(main, l, todos) {
     ${barraCurso(l)}
     <div class="filtros filtros-linha">
       <label>Período<select data-f="periodo">${opcoes(periodos, filtros.periodo)}</select></label>
-      ${store.ehGestor() ? `<label>Responsável<select data-f="responsavel">${opcoes(usuarios, filtros.responsavel, 'Todos')}</select></label>` : ''}
+      ${store.ehAcademico() ? `<label>Responsável<select data-f="responsavel">${opcoes(usuarios, filtros.responsavel, 'Todos')}</select></label>` : ''}
     </div>
     <p class="suave agenda-resumo" role="status">${g.sla.length} com SLA vencido · ${g.atrasadas.length} ação(ões) vencida(s) · ${totalDias} agendada(s) no período · ${g.semAcao.length} sem próxima ação</p>
     ${bloco('sla', 'SLA vencido — sem 1º contato', g.sla, l, 'bloco-atrasados', 'Nenhum lead com SLA do 1º contato vencido.')}

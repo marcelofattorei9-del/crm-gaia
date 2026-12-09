@@ -21,6 +21,8 @@ function novoRascunho(lead, preset) {
     curso: lead.curso || 'Ainda não sei', ingresso: lead.ingresso || '',
     motivoPerda: preset.motivoPerda || '', dataMatricula: '', mensalidadePaga: false,
     valorMatricula: valorTxt(lead.valorMatricula),
+    dataPagamento: lead.dataPagamento ? diaSP(new Date(lead.dataPagamento)) : '',
+    marketplace: lead.marketplaceMatricula || '',
     motivoDesistencia: '', dataDesistencia: diaSP(new Date()),
     proximaAcao: '', proximaData: ''
   };
@@ -45,6 +47,31 @@ const DESISTENTE = 'Desistente';
 /** Etapas em que o aluno já pagou (de "Pagamento" até "Matriculado"). */
 const comPagamento = (l) => l.etapasComPagamento || ['Matriculado'];
 const pedeValor = (r, l) => comPagamento(l).includes(r.novaEtapa) || r.novaEtapa === DESISTENTE;
+/** Lead que chegou por um canal marketplace (Quero Bolsa etc.). */
+const origemMarketplace = (lead, l) => (l.canaisMarketplace || []).includes(lead.origem);
+/** Pagamento já conciliado pelo financeiro: só o gestor altera valor e data. */
+const pagamentoTravado = (lead) => !store.ehGestor() && lead.pagamento && lead.pagamento.status === 'conciliado';
+
+/** Etapas: as da Secretaria (Aprovado, Documentação entregue, Matriculado) ficam desabilitadas para o atendente. */
+function opcoesEtapa(l, r, lead) {
+  const sec = l.etapasAcademico || [];
+  const podeSec = store.ehAcademico();
+  // atendente também não tira o aluno de "Matriculado" (só para "Desistente")
+  const travadoMat = !podeSec && lead.etapa === 'Matriculado';
+  return (l.etapas || []).map((e) => {
+    const bloq = e !== lead.etapa && ((!podeSec && sec.includes(e)) || (travadoMat && e !== DESISTENTE));
+    return `<option value="${esc(e)}"${e === r.novaEtapa ? ' selected' : ''}${bloq ? ' disabled' : ''}>${esc(e)}${!podeSec && sec.includes(e) ? ' (Secretaria)' : ''}</option>`;
+  }).join('');
+}
+
+/** Situação do pagamento da matrícula, como o servidor calculou (ficha). */
+function avisoPagamento(lead) {
+  const p = lead.pagamento;
+  if (!p) return '<p class="aviso">Pagamento da matrícula ainda não informado.</p>';
+  if (p.status === 'marketplace') return `<p class="ok-pag">✓ Matrícula paga via ${esc(p.marketplace)} (sem conciliação).</p>`;
+  if (p.status === 'conciliado') return `<p class="ok-pag">✓ Pagamento conciliado pelo financeiro${p.dataCredito ? ' (crédito em ' + esc(p.dataCredito.split('-').reverse().join('/')) + ')' : ''}.</p>`;
+  return '<p class="aviso">⏳ Pagamento informado, aguardando a conciliação do financeiro. Sem ela não dá para marcar "Matriculado" (exceto matrícula via marketplace).</p>';
+}
 
 /** Rascunho do lead (cria se não existir). `preset.etapa` vem do Funil (mudança de etapa pelo cartão). */
 export function rascunho(lead, preset = {}) {
@@ -81,8 +108,17 @@ function validar(r, lead, l) {
   if (pedeValor(r, l) && r.valorMatricula.trim() && valorNum(r.valorMatricula) === null) {
     erros.push(['valorMatricula', 'Valor recebido na matrícula inválido (ex.: 1.250,00).']);
   }
-  if ((r.novaEtapa === 'Matriculado' || (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE)) && !r.valorMatricula.trim()) {
-    erros.push(['valorMatricula', 'Informe o valor recebido na matrícula (R$).']);
+  const mk = !!r.marketplace;
+  const entraPag = r.novaEtapa === l.etapaPagamento && lead.etapa !== l.etapaPagamento;
+  if (!mk && ((r.novaEtapa === 'Matriculado' && lead.etapa !== 'Matriculado') || (entraPag && !origemMarketplace(lead, l)) ||
+      (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE))) {
+    if (!r.valorMatricula.trim()) erros.push(['valorMatricula', 'Informe o valor pago na matrícula (R$).']);
+    if (r.novaEtapa !== DESISTENTE && !r.dataPagamento) erros.push(['dataPagamento', 'Informe a data do pagamento da matrícula.']);
+  }
+  if (!store.ehAcademico()) {
+    const sec = l.etapasAcademico || [];
+    if (r.novaEtapa !== lead.etapa && sec.includes(r.novaEtapa)) erros.push(['novaEtapa', `"${r.novaEtapa}" só pode ser marcado pela Secretaria (perfil Acadêmico).`]);
+    if (r.novaEtapa === 'Perdido' && r.motivoPerda === l.motivoReprovado) erros.push(['motivoPerda', 'A reprovação no vestibular só pode ser registrada pela Secretaria.']);
   }
   const iObrig = l.etapas.indexOf(l.params.etapaCursoObrigatorio);
   if (r.novaEtapa !== 'Perdido' && iObrig >= 0 && l.etapas.indexOf(r.novaEtapa) >= iObrig && (!r.curso || r.curso === 'Ainda não sei')) {
@@ -129,7 +165,7 @@ export function html(lead, l, preset = {}) {
 
     <div class="grade-2">
       <label class="campo">Etapa
-        <select name="novaEtapa">${opcoes(l.etapas || [], r.novaEtapa)}</select></label>
+        <select name="novaEtapa">${opcoesEtapa(l, r, lead)}</select></label>
       <fieldset class="campo"><legend>Temperatura</legend>
         <div class="chips">${(l.temperaturas || []).map((t) => `<label class="chip"><input type="radio" name="temperatura" value="${esc(t)}"${r.temperatura === t ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div>
       </fieldset>
@@ -144,7 +180,7 @@ export function html(lead, l, preset = {}) {
     ${trocou ? `<p class="aviso">Troca de curso: ${esc(lead.curso || 'sem curso')} → ${esc(r.curso)}. Explique o motivo na anotação.</p>` : ''}
 
     ${r.novaEtapa === 'Perdido' ? `<label class="campo">Motivo da perda <span class="obrig">*</span>
-      <select name="motivoPerda">${opcoes(l.motivosPerda || [], r.motivoPerda, 'Selecione')}</select></label>` : ''}
+      <select name="motivoPerda">${opcoes((l.motivosPerda || []).filter((m) => store.ehAcademico() || m !== l.motivoReprovado || m === r.motivoPerda), r.motivoPerda, 'Selecione')}</select></label>` : ''}
 
     ${r.novaEtapa === 'Matriculado' ? `<div class="grade-2">
       <label class="campo">Data da matrícula <span class="obrig">*</span>
@@ -162,8 +198,25 @@ export function html(lead, l, preset = {}) {
       </div>
     </div>` : ''}
 
-    ${pedeValor(r, l) ? `<label class="campo">Valor recebido na matrícula (R$)${r.novaEtapa === 'Matriculado' || (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE) ? ' <span class="obrig">*</span>' : ''}
-      <input type="text" name="valorMatricula" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.250,00" value="${esc(r.valorMatricula)}"></label>` : ''}
+    ${pedeValor(r, l) ? (() => {
+      const obrig = !r.marketplace && (r.novaEtapa === 'Matriculado' || (r.novaEtapa === l.etapaPagamento && !origemMarketplace(lead, l)) ||
+        (r.novaEtapa === DESISTENTE && lead.etapa !== DESISTENTE));
+      const trava = pagamentoTravado(lead) ? ' readonly title="Pagamento já conciliado: só o gestor altera"' : '';
+      const mkOps = l.canaisMarketplace || [];
+      return `<fieldset class="campo painel-pagamento"><legend>Pagamento da matrícula</legend>
+      ${lead.pagamento || comPagamento(l).includes(lead.etapa) ? avisoPagamento(lead) : ''}
+      ${store.ehAcademico() ? `<label class="campo">Matrícula paga em marketplace?
+        <select name="marketplace">${opcoes(mkOps, r.marketplace, 'Não, paga à faculdade')}</select>
+        <span class="dica">Comissão da plataforma: sem recebimento nem devolução no caixa da faculdade.</span></label>` :
+        (r.marketplace ? `<p class="suave">Matrícula paga via ${esc(r.marketplace)} (marcado pela Secretaria).</p>` : '')}
+      ${r.marketplace ? '' : `<div class="grade-2">
+        <label class="campo">Valor pago (R$)${obrig ? ' <span class="obrig">*</span>' : ''}
+          <input type="text" name="valorMatricula" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.250,00" value="${esc(r.valorMatricula)}"${trava}></label>
+        <label class="campo">Data do pagamento${obrig && r.novaEtapa !== DESISTENTE ? ' <span class="obrig">*</span>' : ''}
+          <input type="date" name="dataPagamento" value="${esc(r.dataPagamento)}"${trava}></label>
+      </div>`}
+    </fieldset>`;
+    })() : ''}
 
     ${!fechada(r.novaEtapa) ? `<fieldset class="campo proxima"><legend>Próxima ação <span class="obrig">*</span></legend>
       <input type="text" name="proximaAcao" maxlength="200" placeholder="Ex.: enviar o edital da bolsa e ligar" value="${esc(r.proximaAcao)}" aria-label="O que fazer">
@@ -198,6 +251,8 @@ export function ligar(form, lead, l, { redesenhar, aoSalvar, aoConflito }) {
     if (form.dataMatricula) r.dataMatricula = fd.get('dataMatricula') || '';
     if (form.mensalidadePaga) r.mensalidadePaga = form.mensalidadePaga.checked;
     if (form.valorMatricula) r.valorMatricula = fd.get('valorMatricula') || '';
+    if (form.dataPagamento) r.dataPagamento = fd.get('dataPagamento') || '';
+    if (form.marketplace) r.marketplace = fd.get('marketplace') || '';
     if (form.motivoDesistencia) r.motivoDesistencia = fd.get('motivoDesistencia') || '';
     if (form.dataDesistencia) r.dataDesistencia = fd.get('dataDesistencia') || '';
     if (form.proximaAcao) r.proximaAcao = fd.get('proximaAcao') || '';
@@ -207,7 +262,7 @@ export function ligar(form, lead, l, { redesenhar, aoSalvar, aoConflito }) {
   form.addEventListener('change', (ev) => {
     ler();
     const n = ev.target.name;
-    if (n === 'novaEtapa' || n === 'curso' || n === 'objecoes' || n === 'resultado') {
+    if (n === 'novaEtapa' || n === 'curso' || n === 'objecoes' || n === 'resultado' || n === 'marketplace') {
       if (n === 'curso') {
         const ok = (l.cursos || []).some((c) => c.curso === r.curso && c.ingresso === r.ingresso);
         if (!ok) r.ingresso = '';
@@ -254,6 +309,11 @@ export function ligar(form, lead, l, { redesenhar, aoSalvar, aoConflito }) {
     if (pedeValor(r, l) && r.valorMatricula.trim() && r.valorMatricula !== valorTxt(lead.valorMatricula)) {
       payload.valorMatricula = valorNum(r.valorMatricula);
     }
+    const dataPag0 = lead.dataPagamento ? diaSP(new Date(lead.dataPagamento)) : '';
+    if (pedeValor(r, l) && !r.marketplace && r.dataPagamento && r.dataPagamento !== dataPag0) {
+      payload.dataPagamento = deInputData(r.dataPagamento);
+    }
+    if (store.ehAcademico() && pedeValor(r, l) && r.marketplace !== (lead.marketplaceMatricula || '')) payload.marketplace = r.marketplace;
     if (r.curso !== (lead.curso || 'Ainda não sei')) payload.curso = r.curso;
     if (r.ingresso !== (lead.ingresso || '')) payload.ingresso = r.ingresso;
     const botao = $('button[type="submit"]', form);

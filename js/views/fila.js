@@ -74,16 +74,40 @@ export function cartao(x, l, opcoesCartao = {}) {
   } else if (x.proximaData) {
     linha2 = `<span class="${f.atrasado ? 'alerta' : 'suave'}">${f.atrasado ? '⚠ ' : ''}${esc(dataCurta(x.proximaData))} · ${esc(x.proximaAcao || 'Próxima ação')}</span>`;
   }
-  const resp = store.ehGestor() && x.responsavelNome ? `<span class="suave">· ${esc(x.responsavelNome)}</span>` : '';
+  const resp = store.ehAcademico() && x.responsavelNome ? `<span class="suave">· ${esc(x.responsavelNome)}</span>` : '';
   const assumir = opcoesCartao.assumir
     ? `<button type="button" class="btn btn-primario btn-pequeno" data-assumir="${esc(x.id)}" data-versao="${x.versao}">Assumir lead</button>` : '';
   return `<li class="cartao${f.atrasado || f.slaEstourado ? ' cartao-alerta' : ''}">
     <a class="cartao-link" href="#/lead/${encodeURIComponent(x.id)}">
       <span class="cartao-nome">${esc(x.nome)}${x.teste ? ' <span class="tag tag-teste">TESTE</span>' : ''}</span>
-      <span class="cartao-tags">${tagsVencido(x)}${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)} ${tempTag(x.temperatura)}</span>
+      <span class="cartao-tags">${tagsVencido(x)}${tagPagamento(x)}${cursoTag(x.curso, x.ingresso)} ${etapaBadge(x.etapa, l.etapas)} ${tempTag(x.temperatura)}</span>
       <span class="cartao-linha">${linha2} ${resp}</span>
     </a>${assumir}
   </li>`;
+}
+
+/** Etiqueta da situação do pagamento da matrícula (texto + ícone, não só cor). */
+export function tagPagamento(x) {
+  const p = x.pagamento;
+  if (!p) return '';
+  if (p.status === 'conciliado') return '<span class="tag tag-pago"><span aria-hidden="true">✓</span> Pago e conciliado</span> ';
+  if (p.status === 'marketplace') return `<span class="tag tag-pago"><span aria-hidden="true">✓</span> Via ${esc(p.marketplace)}</span> `;
+  return '<span class="tag tag-conciliar"><span aria-hidden="true">⏳</span> Pagamento a conciliar</span> ';
+}
+
+/** Blocos da Secretaria (perfil Acadêmico): resultado do vestibular, conciliação e matrícula. */
+function blocosSecretaria(lista, l) {
+  const sel = l.etapaProcessoSeletivo, aprov = l.etapaAprovado, pag = l.etapaPagamento, docs = l.etapaDocs;
+  const b = { resultado: [], conciliar: [], prontos: [] };
+  lista.forEach((x) => {
+    if (etapaFechada(x.etapa)) return;
+    if (x.etapa === sel) { b.resultado.push(x); return; }
+    if (![aprov, pag, docs].includes(x.etapa)) return;
+    const st = x.pagamento && x.pagamento.status;
+    if (st === 'a conciliar') b.conciliar.push(x);
+    else if (st === 'conciliado' || st === 'marketplace') b.prontos.push(x);
+  });
+  return b;
 }
 
 function secao(id, titulo, itens, l, classe, vazio, opc) {
@@ -110,7 +134,7 @@ function painelFiltros(l, todos) {
     <label>Temperatura<select data-f="temperatura">${opcoes(l.temperaturas, filtros.temperatura, 'Todas')}</select></label>
     <label>Canal de origem<select data-f="origem">${opcoes(l.canaisOrigem, filtros.origem, 'Todos')}</select></label>
     <label>Forma de ingresso<select data-f="formaIngresso">${opcoes(l.formasIngresso, filtros.formaIngresso, 'Todas')}</select></label>
-    ${store.ehGestor() ? `<label>Responsável<select data-f="responsavel">${opcoes([{ valor: '__sem', rotulo: 'Sem responsável' }].concat(usuarios), filtros.responsavel, 'Todos')}</select></label>` : ''}
+    ${store.ehAcademico() ? `<label>Responsável<select data-f="responsavel">${opcoes([{ valor: '__sem', rotulo: 'Sem responsável' }].concat(usuarios), filtros.responsavel, 'Todos')}</select></label>` : ''}
     <button type="button" class="btn btn-texto" data-acao="limpar">Limpar filtros</button>
   </div>`;
 }
@@ -123,7 +147,16 @@ function desenhar(main, l, todos) {
     corpo = secao('busca', 'Resultado da busca', lista, l, '', 'Nenhum lead encontrado.');
   } else {
     const b = blocos(lista);
-    corpo = [
+    let sec = '';
+    if (store.ehAcademico() && l.etapaProcessoSeletivo) {
+      const s = blocosSecretaria(lista, l);
+      sec = '<h2 class="grupo-titulo">Secretaria</h2>' + [
+        secao('resultado', 'Aguardando resultado do vestibular', s.resultado, l, '', 'Ninguém aguardando resultado.'),
+        secao('conciliar', 'Pagamento informado, aguardando conciliação', s.conciliar, l, '', 'Nenhum pagamento aguardando o financeiro.'),
+        secao('prontos', 'Pagos: conferir documentos e matricular', s.prontos, l, '', 'Nenhum aluno pronto para matricular.')
+      ].join('') + '<h2 class="grupo-titulo">Minha fila</h2>';
+    }
+    corpo = sec + [
       secao('atrasados', 'Atrasados', b.atrasados, l, 'bloco-atrasados', 'Nenhuma ação vencida.'),
       secao('hoje', 'Para hoje', b.hoje, l, '', 'Nada agendado para hoje.'),
       secao('novos', 'Novos sem contato', b.novos, l, '', 'Nenhum lead novo esperando o 1º contato.'),
