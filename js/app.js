@@ -66,7 +66,7 @@ async function inicio() {
   store.setUsuario(me);
   document.getElementById('usuario-nome').innerHTML =
     esc(me.nome && !/^\[PREENCHER/.test(me.nome) ? me.nome : me.email) +
-    (me.perfil === 'Gestor' ? ' <span class="perfil">Gestor</span>' : '');
+    (me.perfil === 'Gestor' || me.perfil === 'Acadêmico' ? ' <span class="perfil">' + esc(me.perfil) + '</span>' : '');
   if (me.perfil === 'Gestor') document.querySelectorAll('[data-so-gestor]').forEach((el) => { el.hidden = false; });
   document.getElementById('app').hidden = false;
   window.addEventListener('hashchange', navegar);

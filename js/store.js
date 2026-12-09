@@ -10,7 +10,11 @@ const estado = {
 
 export function usuario() { return estado.usuario; }
 export function setUsuario(u) { estado.usuario = u; }
-export function ehGestor() { return estado.usuario && estado.usuario.perfil === 'Gestor'; }
+// Perfis em hierarquia: Gestor > Acadêmico (Secretaria) > Atendente (o servidor confere tudo de novo).
+const NIVEL = { 'Atendente': 1, 'Acadêmico': 2, 'Gestor': 3 };
+export function nivel() { return (estado.usuario && NIVEL[estado.usuario.perfil]) || 1; }
+export function ehGestor() { return nivel() >= 3; }
+export function ehAcademico() { return nivel() >= 2; }
 
 export async function listas(forcar = false) {
   if (!forcar && estado.listas && Date.now() - estado.listasEm < TTL) return estado.listas;
