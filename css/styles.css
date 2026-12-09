@@ -367,3 +367,12 @@ li.adm-lead { cursor: default; }
 .conc-tabela tr.conc-mudou > th:first-child, .conc-tabela tr.conc-mudou > .conc-check { box-shadow: inset 3px 0 0 var(--primaria); }
 .conc-acoes { position: sticky; bottom: 0; background: var(--fundo, #141414); padding: .6rem 0; align-items: center; flex-wrap: wrap; }
 .fluxo-tabela tfoot th, .fluxo-tabela tfoot td { border-top: 2px solid var(--borda); font-weight: 600; }
+
+/* Fase 6: Secretaria (perfil Acadêmico) e situação do pagamento */
+.tag-pago { border-color: var(--ok, #61CE70); color: var(--ok, #61CE70); }
+.tag-conciliar { border-color: var(--aviso); color: var(--aviso); }
+.ok-pag { background: rgba(97,206,112,.1); border: 1px solid #61CE70; color: var(--texto-forte); border-radius: var(--raio); padding: .6rem .8rem; margin: .5rem 0; }
+.grupo-titulo { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--texto-suave, #9aa); margin: 1.5rem 0 .25rem; }
+.painel-pagamento { border: 1px solid var(--borda, #333); border-radius: var(--raio); padding: .75rem; }
+.dica { display: block; font-size: .78rem; color: var(--texto-suave, #9aa); margin-top: .25rem; }
+select option:disabled { color: #777; }
