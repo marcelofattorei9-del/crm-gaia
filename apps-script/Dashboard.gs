@@ -51,7 +51,7 @@ function normalizarFiltrosDash_(u, p) {
   const dia = function (v) { const t = String(v || '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : ''; };
   return {
     curso: s(p.curso), ingresso: s(p.ingresso), de: dia(p.de), ate: dia(p.ate),
-    atendente: ehGestor_(u) ? s(p.atendente).toLowerCase() : u.email,
+    atendente: ehAcademico_(u) ? s(p.atendente).toLowerCase() : u.email,
     canal: s(p.canal), tipoCanal: s(p.tipoCanal), formaIngresso: s(p.formaIngresso)
   };
 }
@@ -66,6 +66,7 @@ function calcularDashboard_(u, f) {
   const nomesBrutos = mapaNomes_();
   Object.keys(nomesBrutos).forEach(function (e) { nomes[e] = /PREENCHER/i.test(nomesBrutos[e]) ? e : nomesBrutos[e]; });
   const gestor = ehGestor_(u);
+  const verEquipe = ehAcademico_(u); // Acadêmico vê a equipe toda (sem o bloco financeiro)
   const marketplace = lista_('Canais marketplace').map(norm_);
   const tipoDe = function (canal) { return marketplace.indexOf(norm_(canal)) >= 0 ? TIPO_MARKETPLACE : TIPO_PROPRIO; };
 
@@ -205,7 +206,7 @@ function calcularDashboard_(u, f) {
 
   // ---- 3. tabela por atendente (só gestor)
   let tabela = null;
-  if (gestor) {
+  if (verEquipe) {
     const linhaAt = function (lista, email) {
       const atrib = lista.length;
       const contatados = lista.filter(function (l) { return l.primeiroContato instanceof Date || Number(l.tentativas || 0) > 0; });
@@ -229,7 +230,7 @@ function calcularDashboard_(u, f) {
         perdidos: lista.filter(function (l) { return l.etapa === ETAPA_PERDA; }).length
       };
     };
-    const emails = unicos_(lerUsuarios_().filter(function (x) { return x.ativo && x.perfil === PERFIL_ATENDENTE; })
+    const emails = unicos_(lerUsuarios_().filter(function (x) { return x.ativo && !ehGestor_(x); })
       .map(function (x) { return x.email; }).concat(atendentesComLeads));
     const alvo = f.atendente ? [f.atendente] : emails;
     tabela = alvo.map(function (email) {
@@ -357,8 +358,8 @@ function calcularDashboard_(u, f) {
       ingressos: unicos_(ctx.cursos.map(function (c) { return c.ingresso; }).filter(String)),
       canais: canaisOrigem_(),
       formas: lista_('Forma de ingresso'),
-      atendentes: gestor
-        ? unicos_(lerUsuarios_().filter(function (x) { return x.ativo && x.perfil === PERFIL_ATENDENTE; }).map(function (x) { return x.email; }).concat(atendentesComLeads))
+      atendentes: verEquipe
+        ? unicos_(lerUsuarios_().filter(function (x) { return x.ativo && !ehGestor_(x); }).map(function (x) { return x.email; }).concat(atendentesComLeads))
             .map(function (e) { return { email: e, nome: nomes[e] || e }; })
         : [{ email: u.email, nome: u.nome || u.email }],
       marketplace: lista_('Canais marketplace')

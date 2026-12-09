@@ -34,8 +34,17 @@ const ETAPA_DESISTENTE = 'Desistente';
 // A partir desta etapa o lead já pagou algo e pode virar Desistente (se não existir na lista: Matriculado).
 const ETAPA_PAGAMENTO = 'Pagamento';
 const CURSO_INDEFINIDO = 'Ainda não sei';
+// Fase 6: etapas que só o perfil Acadêmico (Secretaria) — ou o Gestor — pode marcar.
+const ETAPA_APROVADO = 'Aprovado';
+const ETAPA_DOCS = 'Documentação entregue';
+const ETAPA_DOCS_ANTIGA = 'Entrega de documentação'; // nome até a Fase 5 (o setup() renomeia)
+const ETAPAS_ACADEMICO = [ETAPA_APROVADO, ETAPA_DOCS, ETAPA_GANHO];
+const MOTIVO_REPROVADO = 'Reprovado no vestibular'; // motivo de perda que só o Acadêmico usa
+// Perfis em hierarquia: cada um acumula as funções dos de baixo (Gestor > Acadêmico > Atendente).
 const PERFIL_GESTOR = 'Gestor';
+const PERFIL_ACADEMICO = 'Acadêmico';
 const PERFIL_ATENDENTE = 'Atendente';
+const PERFIS = [PERFIL_ATENDENTE, PERFIL_ACADEMICO, PERFIL_GESTOR]; // do menor para o maior nível
 const RESULTADO_SEM_RESPOSTA = 'Sem resposta';
 const RESULTADO_CONVERSOU = 'Conversou';
 
@@ -59,11 +68,13 @@ const LEAD_COLS = {
   atualizadoPor: ['Atualizado por'], versao: ['Versão'], teste: ['Teste'],
   // ---- Fase 5 (financeiro), também acrescentadas no final
   valorMatricula: ['Valor recebido na matrícula (R$)'], dataDesistencia: ['Data da desistência'],
-  motivoDesistencia: ['Motivo da desistência']
+  motivoDesistencia: ['Motivo da desistência'],
+  // ---- Fase 6 (perfil Acadêmico), também no final
+  dataPagamento: ['Data do pagamento da matrícula'], marketplaceMatricula: ['Marketplace da matrícula']
 };
 const LEAD_NOVAS = ['ingresso', 'tambem', 'temperatura', 'etapaMax', 'dataEtapa', 'primeiroContato',
   'tentativas', 'proximaAcao', 'dataMatricula', 'mensalidadePaga', 'atualizadoEm', 'atualizadoPor',
-  'versao', 'teste', 'valorMatricula', 'dataDesistencia', 'motivoDesistencia'];
+  'versao', 'teste', 'valorMatricula', 'dataDesistencia', 'motivoDesistencia', 'dataPagamento', 'marketplaceMatricula'];
 
 const INT_COLS = {
   id: ['ID da interação'], lead: ['ID do lead'], dataHora: ['Data/hora'], atendente: ['Atendente'],
@@ -215,7 +226,7 @@ function lerUsuarios_() {
     return {
       email: String(val_(t, r, 'email')).trim().toLowerCase(),
       nome: String(val_(t, r, 'nome')).trim(),
-      perfil: String(val_(t, r, 'perfil')).trim() === PERFIL_GESTOR ? PERFIL_GESTOR : PERFIL_ATENDENTE,
+      perfil: perfilValido_(val_(t, r, 'perfil')),
       ativo: norm_(val_(t, r, 'ativo')) === 'sim',
       meta: val_(t, r, 'meta') === '' ? null : Number(val_(t, r, 'meta')),
       cursoRestrito: String(val_(t, r, 'cursoRestrito')).trim()
@@ -235,7 +246,27 @@ function publicoUsuario_(u) {
 // ============================================================================
 // Regras de acesso (aplicadas no servidor)
 // ============================================================================
-function ehGestor_(u) { return u.perfil === PERFIL_GESTOR; }
+/** Texto da planilha → um dos PERFIS (sem acento/maiúscula; desconhecido = Atendente). */
+function perfilValido_(v) {
+  const n = norm_(v);
+  for (let i = 0; i < PERFIS.length; i++) if (norm_(PERFIS[i]) === n) return PERFIS[i];
+  return PERFIL_ATENDENTE;
+}
+/** Nível do perfil: Atendente 1, Acadêmico 2, Gestor 3. */
+function nivel_(u) { return PERFIS.indexOf(u && u.perfil) + 1; }
+function ehGestor_(u) { return nivel_(u) >= 3; }
+function ehAcademico_(u) { return nivel_(u) >= 2; } // Acadêmico ou Gestor
+
+/** Etapa de início do processo seletivo (a partir dela o Acadêmico vê os leads de todos). */
+function etapaProcessoSeletivo_(ctx) {
+  const e = String(param_('Etapa de início do processo seletivo', 'Inscrito no vestibular'));
+  return ctx.etapas.indexOf(e) >= 0 ? e : ETAPA_APROVADO;
+}
+
+/** Maior posição no funil que o lead já atingiu (etapa atual ou etapa máxima). */
+function alcanceLead_(lead, ctx) {
+  return Math.max(ctx.etapas.indexOf(lead.etapa), ctx.etapas.indexOf(lead.etapaMax));
+}
 
 /** Lead "Novo" sem responsável que o atendente pode ver/assumir. */
 function livreParaAssumir_(u, lead, ctx) {
@@ -247,6 +278,9 @@ function livreParaAssumir_(u, lead, ctx) {
 function podeVer_(u, lead, ctx) {
   if (ehGestor_(u)) return true;
   if (String(lead.responsavel).toLowerCase() === u.email) return true;
+  // Acadêmico (Secretaria): vê os leads de todos a partir do processo seletivo
+  if (ehAcademico_(u) && ctx.etapas.indexOf(etapaProcessoSeletivo_(ctx)) >= 0 &&
+      alcanceLead_(lead, ctx) >= ctx.etapas.indexOf(etapaProcessoSeletivo_(ctx))) return true;
   return livreParaAssumir_(u, lead, ctx);
 }
 
@@ -260,6 +294,11 @@ function acaoListas_(u) {
     motivosPerda: lista_('Motivo da perda'),
     motivosDesistencia: lista_('Motivo da desistência'),
     etapasComPagamento: etapasComPagamento_(ctx.etapas),
+    etapasAcademico: ETAPAS_ACADEMICO.filter(function (e) { return ctx.etapas.indexOf(e) >= 0; }),
+    etapaAprovado: ETAPA_APROVADO, etapaPagamento: ETAPA_PAGAMENTO, etapaDocs: ETAPA_DOCS,
+    etapaProcessoSeletivo: etapaProcessoSeletivo_(ctx),
+    motivoReprovado: MOTIVO_REPROVADO,
+    canaisMarketplace: lista_('Canais marketplace'),
     canaisOrigem: canaisOrigem_(),
     formasIngresso: lista_('Forma de ingresso'),
     turnos: lista_('Turno'),
@@ -278,7 +317,7 @@ function acaoListas_(u) {
       slaHoras: ctx.slaHoras, limiteTentativas: ctx.limiteTentativas,
       etapaCursoObrigatorio: ctx.etapaCursoObrigatorio
     },
-    usuarios: ehGestor_(u) ? lerUsuarios_().map(publicoUsuario_) : []
+    usuarios: ehAcademico_(u) ? lerUsuarios_().map(publicoUsuario_) : []
   };
 }
 
@@ -287,13 +326,16 @@ function acaoListarLeads_(u, p) {
   const t = tabela_(ABA.LEADS, LEAD_COLS);
   const agora = new Date();
   const nomes = mapaNomes_();
+  const recs = mapaRecebimentos_(); // situação do pagamento (conciliado / a conciliar / marketplace)
   const out = [];
   t.rows.forEach(function (r) {
     if (!val_(t, r, 'id')) return;
     const lead = linhaParaLead_(t, r);
     if (!podeVer_(u, lead, ctx)) return;
     if (p.curso && p.curso !== 'Todos' && lead.curso !== p.curso) return;
-    out.push(resumoLead_(lead, ctx, agora, nomes));
+    const res = resumoLead_(lead, ctx, agora, nomes);
+    res.pagamento = situacaoPagamento_(lead, recs);
+    out.push(res);
   });
   return { leads: out, geradoEm: agora.toISOString() };
 }
@@ -327,6 +369,7 @@ function montarFicha_(lead, ctx, ti, extras) {
   l.responsavelNome = nomes[String(lead.responsavel).toLowerCase()] || lead.responsavel;
   l.atualizadoPorNome = nomes[String(lead.atualizadoPor).toLowerCase()] || lead.atualizadoPor;
   l.flags = flags_(lead, ctx, new Date());
+  l.pagamento = situacaoPagamento_(lead);
   delete l._linha;
   return { lead: l, interacoes: interacoes };
 }
@@ -398,10 +441,33 @@ function acaoRegistrarInteracao_(u, p) {
       throw erro_('Defina o curso de interesse antes de passar para "' + novaEtapa + '".');
     }
 
+    // --- perfis: etapas da Secretaria (Aprovado, Documentação entregue, Matriculado) só pelo Acadêmico/Gestor
+    const mudouEtapa = novaEtapa !== etapaAtual;
+    const idx = function (e) { return ctx.etapas.indexOf(e); };
+    if (mudouEtapa && !ehAcademico_(u)) {
+      if (ETAPAS_ACADEMICO.indexOf(novaEtapa) >= 0) {
+        throw erro_('Só o Acadêmico (Secretaria) pode marcar "' + novaEtapa + '".', 403);
+      }
+      if (etapaAtual === ETAPA_GANHO && novaEtapa !== ETAPA_DESISTENTE) {
+        throw erro_('Aluno matriculado só pode ir para "' + ETAPA_DESISTENTE + '". Outras mudanças ficam com a Secretaria.', 403);
+      }
+      if (ETAPAS_ACADEMICO.indexOf(etapaAtual) >= 0 && !etapaNegativa_(novaEtapa) && idx(novaEtapa) < idx(etapaAtual)) {
+        throw erro_('Voltar um lead de "' + etapaAtual + '" para "' + novaEtapa + '" só pode ser feito pela Secretaria.', 403);
+      }
+    }
+    // Pagamento, documentação e matrícula só depois da aprovação no vestibular
+    if (mudouEtapa && idx(ETAPA_APROVADO) >= 0 && !etapaNegativa_(novaEtapa) && idx(novaEtapa) > idx(ETAPA_APROVADO) &&
+        alcanceLead_(lead, ctx) < idx(ETAPA_APROVADO)) {
+      throw erro_('"' + novaEtapa + '" só depois de "' + ETAPA_APROVADO + '" (a Secretaria marca a aprovação no vestibular).');
+    }
+
     let motivoPerda = lead.motivoPerda;
     if (novaEtapa === ETAPA_PERDA) {
       motivoPerda = String(p.motivoPerda || '');
       if (lista_('Motivo da perda').indexOf(motivoPerda) < 0) throw erro_('Informe o motivo da perda.');
+      if (motivoPerda === MOTIVO_REPROVADO && motivoPerda !== lead.motivoPerda && !ehAcademico_(u)) {
+        throw erro_('Só o Acadêmico (Secretaria) pode registrar "' + MOTIVO_REPROVADO + '".', 403);
+      }
     } else if (etapaAtual === ETAPA_PERDA) {
       if (!anotacao) throw erro_('Para reabrir um lead perdido, escreva uma anotação.');
       motivoPerda = '';
@@ -436,16 +502,51 @@ function acaoRegistrarInteracao_(u, p) {
       dataDesistencia = '';
     }
 
-    // --- valor recebido na matrícula (base do dashboard financeiro e da devolução)
+    // --- matrícula paga via marketplace (a taxa fica com a plataforma): só o Acadêmico marca
+    let marketplaceMatricula = String(lead.marketplaceMatricula || '');
+    if (p.marketplace !== undefined && String(p.marketplace || '') !== marketplaceMatricula) {
+      if (!ehAcademico_(u)) throw erro_('Só o Acadêmico (Secretaria) pode marcar a matrícula via marketplace.', 403);
+      const mk = String(p.marketplace || '');
+      if (mk && lista_('Canais marketplace').indexOf(mk) < 0) throw erro_('Marketplace inválido: ' + mk);
+      marketplaceMatricula = mk;
+    }
+    const origemMarketplace = lista_('Canais marketplace').map(norm_).indexOf(norm_(lead.origem)) >= 0;
+
+    // --- valor e data do pagamento da matrícula (base do recebimento, da conciliação e da devolução)
     let valorMatricula = lead.valorMatricula;
     if (p.valorMatricula !== undefined && p.valorMatricula !== null && String(p.valorMatricula).trim() !== '') {
       const v = numOuNulo_(String(p.valorMatricula).replace(/^R\$\s*/i, ''));
       if (v === null || v < 0) throw erro_('Valor recebido na matrícula inválido.');
       valorMatricula = Math.round(v * 100) / 100;
     }
-    if ((novaEtapa === ETAPA_GANHO || (novaEtapa === ETAPA_DESISTENTE && etapaAtual !== ETAPA_DESISTENTE)) &&
-        numOuNulo_(valorMatricula) === null) {
+    let dataPagamento = lead.dataPagamento;
+    if (p.dataPagamento) {
+      dataPagamento = parseData_(p.dataPagamento);
+      if (!dataPagamento) throw erro_('Data do pagamento da matrícula inválida.');
+    }
+    const semValor = numOuNulo_(valorMatricula) === null;
+    const temDataPag = !!(dataPagamento || dataPagamentoDe_(lead)); // leads antigos: data da matrícula
+    if (mudouEtapa && novaEtapa === ETAPA_PAGAMENTO && !marketplaceMatricula && !origemMarketplace &&
+        (semValor || !temDataPag)) {
+      throw erro_('Informe o valor pago na matrícula e a data do pagamento.');
+    }
+    if (novaEtapa === ETAPA_DESISTENTE && etapaAtual !== ETAPA_DESISTENTE && !marketplaceMatricula && semValor) {
       throw erro_('Informe o valor recebido na matrícula (R$).');
+    }
+    // pagamento já conciliado pelo financeiro: valor e data só mudam pelo gestor
+    const mudouPagamento = !igual_(numOuNulo_(valorMatricula), numOuNulo_(lead.valorMatricula)) ||
+      diaOuVazio_(dataPagamento) !== diaOuVazio_(lead.dataPagamento);
+    const rec = (mudouPagamento || (mudouEtapa && novaEtapa === ETAPA_GANHO)) ? recebimentoDoLead_(lead.id) : null;
+    if (mudouPagamento && rec && rec.situacao === SIT_EFETIVADO && !ehGestor_(u)) {
+      throw erro_('O pagamento desta matrícula já foi conciliado pelo financeiro: só o gestor altera o valor ou a data.', 403);
+    }
+    // Matriculado: pagamento preenchido e conciliado — ou matrícula via marketplace com a 1ª mensalidade paga
+    if (mudouEtapa && novaEtapa === ETAPA_GANHO && !marketplaceMatricula) {
+      if (semValor || !temDataPag) throw erro_('Para "Matriculado", informe o valor e a data do pagamento da matrícula.');
+      if (!rec || rec.situacao !== SIT_EFETIVADO || !igual_(numOuNulo_(rec.valor), numOuNulo_(valorMatricula))) {
+        throw erro_('O pagamento da matrícula ainda não foi conciliado pelo financeiro (Administração › Financeiro › ' +
+          'Matrículas recebidas). Se a matrícula foi paga numa plataforma, marque o marketplace.');
+      }
     }
 
     const objecoesValidas = ctx.objecoes.filter(function (o) {
@@ -498,6 +599,7 @@ function acaoRegistrarInteracao_(u, p) {
       temperatura: temperatura, motivoPerda: motivoPerda, dataMatricula: dataMatricula,
       mensalidadePaga: mensalidadePaga, curso: cursoNovo, ingresso: ingressoNovo,
       valorMatricula: valorMatricula, dataDesistencia: dataDesistencia, motivoDesistencia: motivoDesistencia,
+      dataPagamento: dataPagamento, marketplaceMatricula: marketplaceMatricula,
       responsavel: lead.responsavel || u.email, // 1º registro num lead livre = assume o lead
       atualizadoEm: agora, atualizadoPor: u.email, versao: versaoAtual + 1
     };
@@ -512,6 +614,13 @@ function acaoRegistrarInteracao_(u, p) {
     });
     registrarLog_(logs);
     SpreadsheetApp.flush();
+
+    // financeiro na hora: o recebimento aparece para conciliação assim que o pagamento é informado
+    const afetaFin = mudouPagamento || marketplaceMatricula !== String(lead.marketplaceMatricula || '') ||
+      (mudouEtapa && (novaEtapa === ETAPA_GANHO || novaEtapa === ETAPA_DESISTENTE || etapaAtual === ETAPA_DESISTENTE));
+    if (afetaFin) {
+      try { sincronizarFinanceiro_(u); } catch (errFin) { console.error('sincronizarFinanceiro_: ' + (errFin && errFin.stack || errFin)); }
+    }
 
     // resposta montada em memória (sem reler Leads e Interacoes)
     const atualizado = {};

@@ -38,6 +38,13 @@ function setup() {
   garantirAba_(ABA_REGRAS_DEV, specCabecalhos_(REGRA_DEV_COLS), rel);
   semearFinanceiro_(rel);
 
+  // ---- Fase 6: perfil Acadêmico (Secretaria)
+  limparCaches_();
+  validarPerfis_(rel);
+  renomearEtapaDocs_(rel);
+  garantirMotivoReprovado_(rel);
+  migrarDataPagamento_(rel);
+
   limparCaches_();
   SpreadsheetApp.flush();
   const msg = rel.length ? rel.join('\n') : 'Nada a fazer: a planilha já está no formato do CRM.';
@@ -142,7 +149,7 @@ function semearUsuarios_(rel) {
   if (!dono) return;
   escreverLinha_(t, 2, { email: dono.toLowerCase(), nome: '[PREENCHER: nome]', perfil: PERFIL_GESTOR, ativo: 'Sim' });
   const sh = t.sh;
-  const regraPerfil = SpreadsheetApp.newDataValidation().requireValueInList([PERFIL_ATENDENTE, PERFIL_GESTOR], true).build();
+  const regraPerfil = SpreadsheetApp.newDataValidation().requireValueInList(PERFIS, true).build();
   const regraSimNao = SpreadsheetApp.newDataValidation().requireValueInList(['Sim', 'Não'], true).build();
   sh.getRange(2, t.col.perfil + 1, 200, 1).setDataValidation(regraPerfil);
   sh.getRange(2, t.col.ativo + 1, 200, 1).setDataValidation(regraSimNao);
@@ -234,6 +241,77 @@ function semearListas_(rel) {
     rel.push('Listas: objeções iniciais criadas (coluna "Resposta sugerida" a preencher pelo gestor)');
   }
   if (sh.getFrozenRows() < 1) sh.setFrozenRows(1);
+}
+
+// ----------------------------------------------------------------------------
+// Fase 6
+// ----------------------------------------------------------------------------
+/** Coluna Perfil da aba Usuarios aceita Atendente, Acadêmico e Gestor. */
+function validarPerfis_(rel) {
+  const t = tabela_(ABA.USERS, USER_COLS);
+  if (t.col.perfil < 0) return;
+  t.sh.getRange(2, t.col.perfil + 1, Math.max(200, t.sh.getMaxRows() - 1), 1)
+    .setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(PERFIS, true).build());
+}
+
+/** "Entrega de documentação" → "Documentação entregue" na lista de etapas, em Leads e no histórico. */
+function renomearEtapaDocs_(rel) {
+  const local = acharColunaLista_('Status do funil');
+  if (!local) return;
+  const etapas = lista_('Status do funil');
+  if (etapas.indexOf(ETAPA_DOCS_ANTIGA) >= 0 && etapas.indexOf(ETAPA_DOCS) < 0) {
+    const col = local.sh.getRange(1, local.col + 1, Math.max(1, local.sh.getLastRow()), 1).getValues();
+    col.forEach(function (r, i) {
+      if (i > 0 && String(r[0]).trim() === ETAPA_DOCS_ANTIGA) local.sh.getRange(i + 1, local.col + 1).setValue(ETAPA_DOCS);
+    });
+    rel.push('Etapas: "' + ETAPA_DOCS_ANTIGA + '" renomeada para "' + ETAPA_DOCS + '"');
+  }
+  let n = 0;
+  [[ABA.LEADS, LEAD_COLS, ['etapa', 'etapaMax']], [ABA.INT, INT_COLS, ['etapaAntes', 'etapaDepois']]].forEach(function (x) {
+    const t = tabela_(x[0], x[1]);
+    x[2].forEach(function (k) {
+      const c = t.col[k];
+      if (c < 0 || !t.rows.length) return;
+      let mudou = false;
+      const vals = t.rows.map(function (r) {
+        if (String(r[c]) === ETAPA_DOCS_ANTIGA) { mudou = true; n++; return [ETAPA_DOCS]; }
+        return [r[c]];
+      });
+      if (mudou) t.sh.getRange(2, c + 1, vals.length, 1).setValues(vals);
+    });
+  });
+  if (n) rel.push('Leads/Interacoes: ' + n + ' célula(s) com a etapa renomeada para "' + ETAPA_DOCS + '"');
+  limparCaches_();
+}
+
+/** Motivo de perda "Reprovado no vestibular" (só o Acadêmico usa). */
+function garantirMotivoReprovado_(rel) {
+  const local = acharColunaLista_('Motivo da perda');
+  if (!local) { rel.push('ATENÇÃO: lista "Motivo da perda" não encontrada'); return; }
+  const motivos = lista_('Motivo da perda');
+  if (motivos.indexOf(MOTIVO_REPROVADO) >= 0) return;
+  const col = local.sh.getRange(1, local.col + 1, Math.max(1, local.sh.getLastRow()), 1).getValues();
+  let ultima = 0; // última linha preenchida da coluna (0-based); escreve logo abaixo, sem sobrescrever nada
+  col.forEach(function (r, i) { if (String(r[0]).trim()) ultima = i; });
+  local.sh.getRange(ultima + 2, local.col + 1).setValue(MOTIVO_REPROVADO);
+  limparCaches_();
+  rel.push('Motivo da perda: "' + MOTIVO_REPROVADO + '" incluído (uso exclusivo do Acadêmico)');
+}
+
+/** Leads antigos com valor pago: "Data do pagamento da matrícula" = "Data da matrícula". */
+function migrarDataPagamento_(rel) {
+  const t = tabela_(ABA.LEADS, LEAD_COLS);
+  if (t.col.dataPagamento < 0) return;
+  t.sh.getRange(2, t.col.dataPagamento + 1, t.sh.getMaxRows() - 1, 1).setNumberFormat('dd/mm/yyyy');
+  let n = 0;
+  t.rows.forEach(function (r, i) {
+    if (!val_(t, r, 'id') || val_(t, r, 'dataPagamento') !== '' || numOuNulo_(val_(t, r, 'valorMatricula')) === null) return;
+    const d = val_(t, r, 'dataMatricula');
+    if (!(d instanceof Date)) return;
+    escreverLinha_(t, i + 2, { dataPagamento: d });
+    n++;
+  });
+  if (n) rel.push('Leads: ' + n + ' linha(s) com a data do pagamento copiada da data da matrícula');
 }
 
 /** Acrescenta "Desistente" na lista de etapas, logo depois de "Matriculado" (antes de "Perdido"). */

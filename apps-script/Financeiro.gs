@@ -41,11 +41,51 @@ const TODOS = 'Todos';
 
 // Regra FIXA de devolução (vale antes das regras do edital): matrícula feita online — qualquer canal de
 // origem que não seja "Balcão" — com desistência em até 7 dias úteis após o pagamento da matrícula
-// ("Data da matrícula") devolve 100% do valor recebido. Dias úteis = segunda a sexta (feriados não são
+// ("Data do pagamento da matrícula"; leads antigos: "Data da matrícula") devolve 100% do valor recebido. Dias úteis = segunda a sexta (feriados não são
 // descontados). Fora desse prazo, ou matrícula de balcão, valem as regras da aba "Regras de devolução".
 const DEV_FIXA_DIAS_UTEIS = 7;
 const DEV_FIXA_PCT = 1;
 const DEV_FIXA_CANAL_PRESENCIAL = 'Balcão';
+
+// ----------------------------------------------------------------------------
+// Fase 6: situação do pagamento da matrícula (para a Secretaria liberar o "Matriculado")
+// ----------------------------------------------------------------------------
+/** Marketplace em que a matrícula foi paga ('' = paga à faculdade). */
+function marketplaceDe_(lead) { return String(lead.marketplaceMatricula || '').trim(); }
+
+/** Data do pagamento da matrícula (coluna nova; leads antigos usam a "Data da matrícula"). */
+function dataPagamentoDe_(lead) { return parseData_(lead.dataPagamento) || parseData_(lead.dataMatricula) || ''; }
+
+/** { idDoLead: recebimento não cancelado } lido da aba Financeiro (sem cache: muda durante a execução). */
+function mapaRecebimentos_() {
+  const m = {};
+  if (!ss_().getSheetByName(ABA_FIN)) return m;
+  const tf = tabela_(ABA_FIN, FIN_COLS);
+  tf.rows.forEach(function (r) {
+    if (String(val_(tf, r, 'tipo')) !== TIPO_RECEBIMENTO || String(val_(tf, r, 'situacao')) === SIT_CANCELADO) return;
+    m[String(val_(tf, r, 'lead'))] = {
+      id: String(val_(tf, r, 'id')), situacao: String(val_(tf, r, 'situacao')), valor: numOuNulo_(val_(tf, r, 'valor')),
+      dataCredito: diaOuVazio_(val_(tf, r, 'dataPagamento'))
+    };
+  });
+  return m;
+}
+function recebimentoDoLead_(id) { return mapaRecebimentos_()[String(id)] || null; }
+
+/**
+ * Situação do pagamento mostrada na ficha e na fila da Secretaria:
+ * marketplace | conciliado | a conciliar | null (sem pagamento informado).
+ */
+function situacaoPagamento_(lead, mapa) {
+  const mk = marketplaceDe_(lead);
+  if (mk) return { status: 'marketplace', marketplace: mk };
+  const v = numOuNulo_(lead.valorMatricula);
+  if (v === null) return null;
+  const rec = mapa ? mapa[String(lead.id)] || null : recebimentoDoLead_(lead.id);
+  const conciliado = !!rec && rec.situacao === SIT_EFETIVADO && igual_(rec.valor, v);
+  return { status: conciliado ? 'conciliado' : 'a conciliar', valor: v, dataPagamento: diaOuVazio_(dataPagamentoDe_(lead)),
+    dataCredito: conciliado ? rec.dataCredito : '' };
+}
 
 // ----------------------------------------------------------------------------
 // Regras (lidas da planilha)
@@ -69,7 +109,7 @@ function calcComissao_(lead, reg, marketplace) {
     return reg.valorB === null ? { valor: null, base: '[PREENCHER: valor da regra (b) na Config]' }
       : { valor: reg.valorB, base: 'Regra (b): valor na matrícula' };
   }
-  if (marketplace.indexOf(norm_(lead.origem)) >= 0) {
+  if (marketplaceDe_(lead) || marketplace.indexOf(norm_(lead.origem)) >= 0) {
     return { valor: 0, base: 'Regra (a): matrícula de canal marketplace não gera comissão' };
   }
   return reg.valorA === null ? { valor: null, base: '[PREENCHER: valor da regra (a) na Config]' }
@@ -116,7 +156,7 @@ function somarDiasUteis_(dia, n) {
  */
 function devolucaoFixa_(lead, valorPago, d) {
   if (norm_(lead.origem) === norm_(DEV_FIXA_CANAL_PRESENCIAL)) return null;
-  const pg = lead.dataMatricula instanceof Date ? lead.dataMatricula : parseData_(lead.dataMatricula);
+  const pg = dataPagamentoDe_(lead);
   if (!pg) {
     return { valor: null, base: '[PREENCHER: data do pagamento da matrícula — matrícula online tem devolução de 100% ' +
       'se a desistência for em até ' + DEV_FIXA_DIAS_UTEIS + ' dias úteis após o pagamento]' };
@@ -193,7 +233,7 @@ function sincronizarFinanceiro_(u) {
     const d = l.dataDesistencia instanceof Date ? l.dataDesistencia : parseData_(l.dataDesistencia);
     return 'Desistência ' + (d ? fmtDia_(d) : 's/ data');
   };
-  const dataMat = function (l) { return parseData_(l.dataMatricula) || ''; };
+  const dataMat = function (l) { return dataPagamentoDe_(l); };
 
   // 1) recalcula/cancela pendentes
   let alterados = 0;
@@ -203,6 +243,14 @@ function sincronizarFinanceiro_(u) {
     if (!lead) return;
     const tipo = String(val_(tf, r, 'tipo'));
     const id = String(val_(tf, r, 'id'));
+    if ((tipo === TIPO_RECEBIMENTO || tipo === TIPO_DEVOLUCAO) && marketplaceDe_(lead)) {
+      const obsM = (String(val_(tf, r, 'obs') || '') + ' Cancelado automaticamente em ' + fmtDia_(agora) +
+        ': matrícula paga via marketplace (' + marketplaceDe_(lead) + '), sem movimento no caixa da faculdade.').trim();
+      escreverLinha_(tf, i + 2, { situacao: SIT_CANCELADO, obs: obsM, atualizadoEm: agora, atualizadoPor: u.email });
+      logs.push({ usuario: u.email, lead: lead.id, acao: 'financeiro.cancelar', campo: id + ' · Situação', antes: SIT_PENDENTE, depois: SIT_CANCELADO });
+      alterados++;
+      return;
+    }
     if (tipo === TIPO_RECEBIMENTO) {
       const vLead = numOuNulo_(lead.valorMatricula);
       if (vLead === null) {
@@ -256,13 +304,14 @@ function sincronizarFinanceiro_(u) {
     const matriculou = l.etapa === ETAPA_GANHO || (l.dataMatricula instanceof Date && l.etapa === ETAPA_DESISTENTE);
     const linhas = [];
     const vMat = numOuNulo_(l.valorMatricula);
-    if (vMat !== null && !existe[id + '|' + TIPO_RECEBIMENTO + '|' + refRecebimento()]) {
+    const viaMarketplace = !!marketplaceDe_(l); // taxa paga à plataforma: sem recebimento nem devolução
+    if (vMat !== null && !viaMarketplace && !existe[id + '|' + TIPO_RECEBIMENTO + '|' + refRecebimento()]) {
       linhas.push([TIPO_RECEBIMENTO, { valor: vMat, base: BASE_RECEBIMENTO }, refRecebimento(), dataMat(l)]);
     }
     if (matriculou && !existe[id + '|' + TIPO_COMISSAO + '|' + refComissao()]) {
       linhas.push([TIPO_COMISSAO, calcComissao_(l, reg, marketplace), refComissao()]);
     }
-    if (l.etapa === ETAPA_DESISTENTE && !existe[id + '|' + TIPO_DEVOLUCAO + '|' + refDevolucao(l)]) {
+    if (l.etapa === ETAPA_DESISTENTE && !viaMarketplace && !existe[id + '|' + TIPO_DEVOLUCAO + '|' + refDevolucao(l)]) {
       linhas.push([TIPO_DEVOLUCAO, calcDevolucao_(l, regras), refDevolucao(l)]);
     }
     linhas.forEach(function (x) {
@@ -341,7 +390,7 @@ function montarFinanceiro_(sinc) {
 
   // resumo de comissões por atendente (cancelados ficam fora)
   const porAt = {};
-  lerUsuarios_().filter(function (x) { return x.ativo && x.perfil === PERFIL_ATENDENTE; }).forEach(function (x) {
+  lerUsuarios_().filter(function (x) { return x.ativo && !ehGestor_(x); }).forEach(function (x) {
     porAt[x.email] = { email: x.email, nome: nomeAt(x.email), matriculas: 0, aReceber: 0, pago: 0, saldo: 0, semValor: 0 };
   });
   lancamentos.forEach(function (x) {

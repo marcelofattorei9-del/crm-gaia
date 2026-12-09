@@ -93,7 +93,7 @@ function acaoAtualizarLead_(u, p) {
     const achado = acharLead_(t, p.id);
     if (!achado || !podeVer_(u, achado.lead, ctx)) throw erro_('Lead não encontrado ou sem acesso.', 404);
     const lead = achado.lead;
-    if (!ehGestor_(u) && String(lead.responsavel).toLowerCase() !== u.email) {
+    if (!ehAcademico_(u) && String(lead.responsavel).toLowerCase() !== u.email) {
       throw erro_('Assuma o lead antes de editar o cadastro.', 403);
     }
     const versao = conferirVersao_(lead, p.versao);

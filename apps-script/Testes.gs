@@ -157,7 +157,10 @@ function seedTeste() {
     }
     lead.etapa = etapa;
     lead.etapaMax = etapas[max];
-    if (comPagamento.indexOf(etapa) >= 0) lead.valorMatricula = 500 + 10 * sorteia(0, 20); // valor fictício
+    if (comPagamento.indexOf(etapa) >= 0) {
+      lead.valorMatricula = 500 + 10 * sorteia(0, 20); // valor fictício
+      lead.dataPagamento = lead.dataMatricula || lead.dataEtapa;
+    }
     leads.push(lead);
   });
 
@@ -868,8 +871,8 @@ function testesFase5() {
 
     // ---- matrículas recebidas: geração e conciliação bancária
     const recT = montarFinanceiro_().lancamentos.filter(function (x) { return x.teste && x.tipo === TIPO_RECEBIMENTO && x.situacao !== SIT_CANCELADO; });
-    const comValor = leadsT().filter(function (l) { return numOuNulo_(l.valorMatricula) !== null; });
-    ok('gera um recebimento por lead com valor recebido na matrícula', recT.length === comValor.length, recT.length + ' × ' + comValor.length);
+    const comValor = leadsT().filter(function (l) { return numOuNulo_(l.valorMatricula) !== null && !marketplaceDe_(l); });
+    ok('gera um recebimento por lead com valor recebido na matrícula (exceto via marketplace)', recT.length === comValor.length, recT.length + ' × ' + comValor.length);
     const recAlvo = recT.filter(function (x) { return x.lead === alvo.id; })[0];
     ok('recebimento do desistente = R$ 1.000, a confirmar', recAlvo && recAlvo.valor === 1000 && recAlvo.situacao === SIT_PENDENTE,
       recAlvo && recAlvo.valor + ' · ' + recAlvo.situacao);
@@ -890,7 +893,10 @@ function testesFase5() {
     acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recAlvo.id, confirmado: true, data: diaMais(0) }] });
 
     // ---- saiu de Desistente: devolução pendente é cancelada
-    const outro = leadsT().filter(function (l) { return l.id !== alvo.id && l.etapa === ETAPA_GANHO; })[0];
+    const outro = leadsT().filter(function (l) {
+      const rc = recebimentoDoLead_(l.id); // fora os já conciliados (ex.: pelos testes da fase 6)
+      return l.id !== alvo.id && l.etapa === ETAPA_GANHO && !marketplaceDe_(l) && !(rc && rc.situacao === SIT_EFETIVADO);
+    })[0];
     if (outro) {
       balcao(outro.id);
       desistir(outro.id, { valorMatricula: 600 });
@@ -902,6 +908,11 @@ function testesFase5() {
       e = falha(function () { registrar(outro.id, { novaEtapa: ETAPA_GANHO, anotacao: '', resultado: 'Pediu retorno', proximaAcao: '', proximaData: '',
         dataMatricula: new Date().toISOString(), mensalidadePaga: 'Sim', ingresso: outro.ingresso }); });
       ok('sair de Desistente exige anotação', e && /anotação/i.test(e.message), e && e.message);
+      // Fase 6: voltar a "Matriculado" exige o pagamento conciliado
+      e = falha(function () { registrar(outro.id, { novaEtapa: ETAPA_GANHO, proximaAcao: '', proximaData: '', dataMatricula: new Date().toISOString(),
+        mensalidadePaga: 'Sim', ingresso: outro.ingresso }); });
+      ok('Matriculado exige o pagamento conciliado', e && /conciliado/i.test(e.message), e && e.message);
+      if (rcO) acaoAdminConciliarRecebimentos_(G, { itens: [{ id: rcO.id, confirmado: true, data: diaMais(0) }] });
       registrar(outro.id, { novaEtapa: ETAPA_GANHO, proximaAcao: '', proximaData: '', dataMatricula: new Date().toISOString(),
         mensalidadePaga: 'Sim', ingresso: outro.ingresso });
       const volta = lead(outro.id);
@@ -930,6 +941,145 @@ function testesFase5() {
     limparCaches_();
   }
   ok('regras de devolução restauradas', lerRegrasDevolucao_().filter(function (r) { return r.ate && r.pct !== null; }).length === regras0.length);
+
+  const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
+  const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';
+  Logger.log(msg);
+  return msg;
+}
+
+/**
+ * Fase 6 — perfil Acadêmico (Secretaria), hierarquia de perfis, matrícula só com pagamento conciliado
+ * e matrícula via marketplace. Usa só dados de TESTE (rodar seedTeste antes; limparTeste depois).
+ */
+function testesFase6() {
+  const res = [];
+  const ok = function (nome, cond, detalhe) { res.push((cond ? 'OK    ' : 'FALHOU') + ' — ' + nome + (detalhe ? ' (' + detalhe + ')' : '')); };
+  const falha = function (fn) { try { fn(); return null; } catch (e) { return e; } };
+  const amanha = new Date(Date.now() + 86400000).toISOString();
+  const hoje = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+
+  setup();
+  const tl0 = tabela_(ABA.LEADS, LEAD_COLS);
+  if (!tl0.rows.some(function (r) { return val_(tl0, r, 'teste') === 'Sim'; })) seedTeste();
+  limparCaches_();
+  const ctx = contexto_();
+  const leadsT = function () {
+    const t = tabela_(ABA.LEADS, LEAD_COLS);
+    return t.rows.filter(function (r) { return val_(t, r, 'teste') === 'Sim'; }).map(function (r) { return linhaParaLead_(t, r); });
+  };
+  const lead = function (id) { return acharLead_(tabela_(ABA.LEADS, LEAD_COLS), id).lead; };
+  const G = { email: 'gestor@teste.invalid', nome: 'G', perfil: PERFIL_GESTOR, ativo: true, cursoRestrito: '' };
+  const AC = { email: 'academico@teste.invalid', nome: 'AC', perfil: PERFIL_ACADEMICO, ativo: true, cursoRestrito: '' };
+  const etapaSel = etapaProcessoSeletivo_(ctx);
+  const fechadas = function (e) { return etapaFechada_(e); };
+  const reg = function (u, id, extra) {
+    const l = lead(id);
+    const p = { id: id, versao: Number(l.versao || 0), canal: 'WhatsApp', resultado: 'Conversou', anotacao: 'Teste automático fase 6',
+      novaEtapa: l.etapa, proximaAcao: 'Retornar (TESTE)', proximaData: amanha };
+    Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+    if (fechadas(p.novaEtapa)) { p.proximaAcao = ''; p.proximaData = ''; }
+    return acaoRegistrarInteracao_(u, p);
+  };
+  const matricular = function (u, id, extra) {
+    const p = { novaEtapa: ETAPA_GANHO, dataMatricula: new Date().toISOString(), mensalidadePaga: 'Sim', ingresso: lead(id).ingresso };
+    Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+    return reg(u, id, p);
+  };
+
+  // ---- hierarquia e estrutura
+  ok('hierarquia: Gestor ⊃ Acadêmico ⊃ Atendente', ehGestor_(G) && ehAcademico_(G) && ehAcademico_(AC) && !ehGestor_(AC) &&
+    !ehAcademico_({ perfil: PERFIL_ATENDENTE }));
+  ok('perfil "academico" (sem acento) é lido como Acadêmico', perfilValido_('academico') === PERFIL_ACADEMICO);
+  ok('etapa renomeada para "' + ETAPA_DOCS + '"', ctx.etapas.indexOf(ETAPA_DOCS) >= 0 && ctx.etapas.indexOf(ETAPA_DOCS_ANTIGA) < 0, ctx.etapas.join(' > '));
+  ok('motivo "' + MOTIVO_REPROVADO + '" na lista de perdas', lista_('Motivo da perda').indexOf(MOTIVO_REPROVADO) >= 0);
+  ok('coluna "Data do pagamento da matrícula" existe', tabela_(ABA.LEADS, LEAD_COLS).col.dataPagamento >= 0);
+  ok('Administração oferece o perfil Acadêmico', acaoAdminDados_(G).perfis.indexOf(PERFIL_ACADEMICO) >= 0);
+  const e0 = falha(function () { ACOES['admin.financeiro'](AC, {}); });
+  ok('Acadêmico não entra na Administração/Financeiro', e0 && e0.code === 403, e0 && e0.message);
+
+  // ---- visibilidade do Acadêmico: leads de todos a partir do processo seletivo
+  const iSel = ctx.etapas.indexOf(etapaSel);
+  const vistos = acaoListarLeads_(AC, {}).leads;
+  const idsVistos = {};
+  vistos.forEach(function (l) { idsVistos[l.id] = true; });
+  const deveVer = leadsT().filter(function (l) { return alcanceLead_(l, ctx) >= iSel; });
+  const naoDeveVer = leadsT().filter(function (l) { return l.responsavel && alcanceLead_(l, ctx) < iSel; });
+  ok('Acadêmico vê os leads de todos a partir de "' + etapaSel + '"', deveVer.length > 0 && deveVer.every(function (l) { return idsVistos[l.id]; }),
+    deveVer.length + ' esperados');
+  ok('Acadêmico não vê leads de outros antes do processo seletivo', naoDeveVer.every(function (l) { return !idsVistos[l.id]; }));
+  ok('lista traz a situação do pagamento', vistos.some(function (l) { return l.pagamento && l.pagamento.status; }));
+
+  // ---- fluxo com pagamento conciliado
+  const mkts = lista_('Canais marketplace').map(norm_);
+  const cands = leadsT().filter(function (l) { return l.etapa === etapaSel && l.responsavel && l.curso !== CURSO_INDEFINIDO && l.ingresso &&
+    mkts.indexOf(norm_(l.origem)) < 0; }); // canal próprio: "Pagamento" exige valor e data
+  if (cands.length < 2) { ok('massa de teste tem 2 leads em "' + etapaSel + '"', false, cands.length); }
+  else {
+    const x = cands[0], y = cands[1];
+    const A = { email: x.responsavel, nome: 'A', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+    const Ay = { email: y.responsavel, nome: 'Ay', perfil: PERFIL_ATENDENTE, ativo: true, cursoRestrito: '' };
+    let e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_APROVADO }); });
+    ok('atendente não marca "Aprovado"', e && e.code === 403, e && e.message);
+    e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_PAGAMENTO, valorMatricula: 700, dataPagamento: new Date().toISOString() }); });
+    ok('"Pagamento" só depois de "Aprovado"', e && /só depois de/.test(e.message), e && e.message);
+    e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_PERDA, motivoPerda: MOTIVO_REPROVADO }); });
+    ok('atendente não registra "' + MOTIVO_REPROVADO + '"', e && e.code === 403, e && e.message);
+
+    const r1 = reg(AC, x.id, { novaEtapa: ETAPA_APROVADO });
+    ok('Acadêmico marca "Aprovado" em lead de outro atendente (responsável continua o mesmo)',
+      r1.lead.etapa === ETAPA_APROVADO && String(r1.lead.responsavel).toLowerCase() === A.email.toLowerCase());
+    e = falha(function () { reg(A, x.id, { novaEtapa: etapaSel }); });
+    ok('atendente não volta um lead aprovado', e && e.code === 403, e && e.message);
+    e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_PAGAMENTO }); });
+    ok('"Pagamento" exige valor e data do pagamento', e && /valor pago/i.test(e.message), e && e.message);
+    reg(A, x.id, { novaEtapa: ETAPA_PAGAMENTO, valorMatricula: 700, dataPagamento: new Date().toISOString() });
+    const recX = recebimentoDoLead_(x.id);
+    ok('ao informar o pagamento, o recebimento é criado na hora (a conciliar)', recX && recX.valor === 700 && recX.situacao === SIT_PENDENTE,
+      recX && (recX.valor + ' · ' + recX.situacao));
+    e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_DOCS }); });
+    ok('atendente não marca "' + ETAPA_DOCS + '"', e && e.code === 403, e && e.message);
+    reg(AC, x.id, { novaEtapa: ETAPA_DOCS });
+    e = falha(function () { matricular(A, x.id); });
+    ok('atendente não marca "Matriculado"', e && e.code === 403, e && e.message);
+    e = falha(function () { matricular(AC, x.id); });
+    ok('"Matriculado" bloqueado sem conciliação', e && /conciliado/i.test(e.message), e && e.message);
+    acaoAdminConciliarRecebimentos_(G, { itens: [{ id: recX.id, confirmado: true, data: hoje }] });
+    const r2 = matricular(AC, x.id);
+    ok('com o pagamento conciliado, o Acadêmico matricula', r2.lead.etapa === ETAPA_GANHO && r2.lead.pagamento &&
+      r2.lead.pagamento.status === 'conciliado', r2.lead.pagamento && r2.lead.pagamento.status);
+    e = falha(function () { matricular(A, x.id, { valorMatricula: 800 }); });
+    ok('pagamento conciliado: atendente não altera o valor', e && e.code === 403, e && e.message);
+    e = falha(function () { reg(A, x.id, { novaEtapa: ETAPA_PAGAMENTO, valorMatricula: 700 }); });
+    ok('atendente não tira um aluno de "Matriculado" (exceto Desistente)', e && e.code === 403, e && e.message);
+    const comX = montarFinanceiro_().lancamentos.filter(function (l) { return l.lead === x.id && l.tipo === TIPO_COMISSAO; });
+    ok('comissão da matrícula gerada na hora para o atendente responsável', comX.length === 1 &&
+      comX[0].atendente === A.email.toLowerCase(), comX.length + ' · ' + (comX[0] && comX[0].atendente));
+
+    // ---- matrícula via marketplace (taxa paga à plataforma): sem conciliação e sem efeito no caixa
+    reg(AC, y.id, { novaEtapa: ETAPA_APROVADO });
+    reg(Ay, y.id, { novaEtapa: ETAPA_PAGAMENTO, valorMatricula: 500, dataPagamento: new Date().toISOString() });
+    ok('recebimento do 2º aluno criado', !!recebimentoDoLead_(y.id));
+    e = falha(function () { reg(Ay, y.id, { marketplace: lista_('Canais marketplace')[0] }); });
+    ok('atendente não marca a matrícula via marketplace', e && e.code === 403, e && e.message);
+    const mk = lista_('Canais marketplace')[0];
+    reg(AC, y.id, { novaEtapa: ETAPA_DOCS, marketplace: mk });
+    ok('marcar marketplace cancela o recebimento a conciliar', !recebimentoDoLead_(y.id));
+    e = falha(function () { matricular(AC, y.id, { mensalidadePaga: '' }); });
+    ok('marketplace: "Matriculado" exige a 1ª mensalidade paga', e && /mensalidade/i.test(e.message), e && e.message);
+    const r3 = matricular(AC, y.id);
+    ok('marketplace: matricula sem conciliação', r3.lead.etapa === ETAPA_GANHO && r3.lead.pagamento &&
+      r3.lead.pagamento.status === 'marketplace', r3.lead.pagamento && JSON.stringify(r3.lead.pagamento));
+    reg(Ay, y.id, { novaEtapa: ETAPA_DESISTENTE, motivoDesistencia: lista_('Motivo da desistência')[0],
+      dataDesistencia: new Date().toISOString() });
+    const devY = montarFinanceiro_().lancamentos.filter(function (l) { return l.lead === y.id && l.tipo === TIPO_DEVOLUCAO && l.situacao !== SIT_CANCELADO; });
+    ok('marketplace: desistência não gera devolução pela faculdade', devY.length === 0, devY.length);
+  }
+
+  // ---- dashboard do Acadêmico: equipe toda, sem o financeiro
+  const d = acaoDashboard_(AC, { semCache: true });
+  ok('Acadêmico vê a tabela por atendente no dashboard', Array.isArray(d.tabela) && d.tabela.length > 0);
+  ok('Acadêmico não recebe o bloco financeiro do dashboard', d.financeiro === null);
 
   const falhas = res.filter(function (s) { return s.indexOf('FALHOU') === 0; }).length;
   const msg = res.join('\n') + '\n\n' + (res.length - falhas) + ' de ' + res.length + ' testes OK.';

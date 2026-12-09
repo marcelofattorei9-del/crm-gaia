@@ -38,7 +38,7 @@ function acaoAdminDados_(u) {
     listas: LISTAS_EDITAVEIS.map(function (n) { return { nome: n, valores: lista_(n) }; }),
     objecoes: ctx.objecoes,
     parametros: lerParametros_(),
-    perfis: [PERFIL_ATENDENTE, PERFIL_GESTOR]
+    perfis: PERFIS
   };
 }
 
@@ -53,7 +53,7 @@ function acaoAdminSalvarUsuario_(u, p) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw erro_('E-mail Google inválido.');
   const nome = clean_(p.nome, 80);
   if (!nome) throw erro_('Informe o nome.');
-  const perfil = p.perfil === PERFIL_GESTOR ? PERFIL_GESTOR : PERFIL_ATENDENTE;
+  const perfil = perfilValido_(p.perfil);
   const ativo = p.ativo === false || p.ativo === 'Não' ? 'Não' : 'Sim';
   let meta = '';
   if (p.meta !== '' && p.meta !== null && p.meta !== undefined) {
