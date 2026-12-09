@@ -186,7 +186,7 @@ dela (e-mails, exportações, planilhas pessoais), apague-as também.
 4. Implantar > Gerenciar implantações > Editar > **Nova versão**.
 
 ### 2. Etapa "Desistente"
-- É para o aluno que **já pagou** ("Pagamento", "Entrega de documentação" ou "Matriculado") e desistiu. Quem desiste antes de pagar vai para "Perdido".
+- É para o aluno que **já pagou** ("Pagamento", "Documentação entregue" ou "Matriculado") e desistiu. Quem desiste antes de pagar vai para "Perdido".
 - Exige **motivo** (lista editável em Administração > Listas), **data da desistência**, anotação e o valor recebido na matrícula.
 - Aparece com a etiqueta **↩ DESISTENTE** em todas as telas. Não conta como avanço no funil nem como matrícula.
 - "Matriculado" passou a exigir o **valor recebido na matrícula (R$)**. Matrículas antigas sem valor aparecem como aviso no dashboard.
@@ -223,6 +223,54 @@ A aba **Financeiro** tem três visões:
 ### 4. Dashboard (só gestor)
 Seção **Valores de matrícula e devoluções**: total recebido, a devolver, já devolvido e líquido, por curso e no total. Não depende do período.
 
+## Fase 6 — Perfil Acadêmico (Secretaria)
+
+### 1. Atualizar o Apps Script
+1. Substitua `Code.gs`, `Atendimento.gs`, `Dashboard.gs`, `Admin.gs`, `Financeiro.gs`, `Setup.gs` e `Testes.gs`.
+2. Rode `setup()`. Ele faz o seguinte:
+   - renomeia a etapa "Entrega de documentação" para **"Documentação entregue"** na lista, em `Leads` e no histórico;
+   - inclui o motivo de perda **"Reprovado no vestibular"**;
+   - acrescenta no fim de `Leads` as colunas **Data do pagamento da matrícula** e **Marketplace da matrícula**;
+   - preenche a data do pagamento dos leads antigos com a data da matrícula;
+   - passa a aceitar o perfil "Acadêmico" na aba `Usuarios`.
+3. Rode `seedTeste()` (se não houver dados de teste) e depois `testesFase6()` e `testesFase5()`. Confira "N de N testes OK" em cada um e rode `limparTeste()`.
+4. Implantar > Gerenciar implantações > Editar > **Nova versão**. Publique as telas no GitHub Pages.
+5. Cadastre a Secretaria em Administração > Usuários com o perfil **Acadêmico**.
+
+### 2. Hierarquia dos perfis
+**Gestor > Acadêmico > Atendente.** Cada perfil faz tudo o que os perfis abaixo dele fazem.
+
+| | Atendente | Acadêmico (Secretaria) | Gestor |
+|---|---|---|---|
+| Seus leads, fila, agenda, registrar contato | ✓ | ✓ | ✓ |
+| Ver leads de todos | — | a partir de "Inscrito no vestibular" (parâmetro "Etapa de início do processo seletivo") | todos |
+| Marcar **Aprovado**, **Documentação entregue**, **Matriculado** | — | ✓ | ✓ |
+| Perdido com o motivo **"Reprovado no vestibular"** | — | ✓ | ✓ |
+| Marcar a matrícula **via marketplace** | — | ✓ | ✓ |
+| Dashboard da equipe | só o seu | equipe toda, sem o bloco financeiro | tudo |
+| Administração e conciliação bancária | — | — | ✓ |
+
+### 3. Regras do fluxo
+- **"Pagamento"** só pode ser marcado depois que a Secretaria marcar "Aprovado". Ele exige o **valor pago** e a **data do pagamento**.
+  A exceção é o lead que veio de um canal marketplace. Ao salvar, o recebimento é criado na hora em Financeiro › Matrículas
+  recebidas, a conciliar.
+- Para marcar **"Matriculado"**:
+  - o pagamento precisa estar **preenchido e conciliado** pelo financeiro;
+  - continuam valendo a data da matrícula, a 1ª mensalidade paga e o ingresso.
+- **Pagamento conciliado:** depois que o financeiro confirma o crédito, só o gestor altera o valor ou a data.
+- **Etapas da Secretaria:** o atendente não volta um lead que já passou por uma etapa da Secretaria. Um aluno matriculado o
+  atendente só pode passar para "Desistente".
+- **Matrícula via marketplace** (taxa de matrícula paga à plataforma):
+  - a Secretaria escolhe o marketplace no registro do contato;
+  - o recebimento a conciliar e uma devolução pendente são cancelados sozinhos e a desistência não gera devolução;
+  - a matrícula dispensa a conciliação, mas ainda exige a 1ª mensalidade paga;
+  - a comissão segue a "Regra de comissão" da Config, que já trata os canais marketplace.
+- **Fila da Secretaria:** a Minha fila do Acadêmico começa com três blocos:
+  - "Aguardando resultado do vestibular";
+  - "Pagamento informado, aguardando conciliação";
+  - "Pagos: conferir documentos e matricular".
+- Os cartões e a ficha mostram a situação do pagamento: **⏳ a conciliar**, **✓ conciliado** ou **✓ via marketplace**.
+
 ## Landing page: enviar o curso
 O formulário atual já envia o campo `curso` (select "Curso de interesse"). Se um dia houver uma página por curso,
 ela precisa enviar o curso num campo oculto (senão o lead chega sem curso e o atendente define na ficha):
@@ -239,7 +287,7 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 |---|---|---|
 | `me` | — | dados do usuário logado |
 | `listas` | — | etapas, canais, resultados, objeções (com resposta sugerida), cursos/ingressos, parâmetros |
-| `listarLeads` | `{curso?}` | leads visíveis (atendente: os seus + "Novo" sem responsável; gestor: todos) com alertas (SLA, atrasado, hoje) |
+| `listarLeads` | `{curso?}` | leads visíveis (atendente: os seus + "Novo" sem responsável; acadêmico: também os de todos a partir do processo seletivo; gestor: todos) com alertas (SLA, atrasado, hoje) e a situação do pagamento |
 | `obterLead` | `{id}` | ficha completa + linha do tempo |
 | `assumirLead` | `{id}` | atribui um lead "Novo" sem responsável ao usuário; se outro assumiu antes, avisa quem |
 | `atualizarLead` | `{id, versao, campos}` | correções de cadastro (nome, contato, cidade, turno, forma de ingresso, origem, outro curso, observações), com Log |
@@ -257,7 +305,7 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 | `admin.salvarLancamento` | `{id, valor, previsto, dataPagamento, situacao, obs}` | **(gestor)** atualiza um lançamento (Efetivado exige valor e data; Cancelado exige observação) |
 | `admin.conciliarRecebimentos` | `{itens: [{id, confirmado, data (aaaa-mm-dd)}]}` | **(gestor)** confirmação bancária das matrículas recebidas (até 500 por vez); confirmado exige a data do crédito |
 | `admin.salvarRegrasDevolucao` | `{regras: [{curso, ingresso, ate, pct, obs}]}` | **(gestor)** regrava as regras do edital e recalcula as devoluções pendentes |
-| `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, valorMatricula, motivoDesistencia, dataDesistencia, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
+| `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, valorMatricula, dataPagamento, marketplace, motivoDesistencia, dataDesistencia, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada; aplica as travas por perfil (Fase 6) e sincroniza o financeiro quando o pagamento muda |
 
 ## Segurança e LGPD
 - Nenhum dado de lead, planilha exportada ou segredo entra neste repositório (`.gitignore` bloqueia `*.csv`, `*.xlsx`, `dados/`).
