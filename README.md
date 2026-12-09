@@ -197,8 +197,28 @@ dela (e-mails, exportações, planilhas pessoais), apague-as também.
   valor, data prevista, data do pagamento e situação **Pendente / Efetivado / Cancelado**. Cancelar exige o motivo; tudo vai para o `Log`.
 - Valores: a comissão segue a "Regra de comissão" da Config; enquanto ela estiver [PREENCHER], fica sem valor. A devolução segue as
   **Regras de devolução (edital)**: a 1ª regra com data-limite igual ou posterior à data da desistência define o % sobre o valor recebido.
-  Datas e percentuais vêm do edital: o CRM não tem nenhum valor-padrão. Um valor digitado pelo gestor fica marcado como manual e não é recalculado.
+  Datas e percentuais vêm do edital. **Exceção fixa (no código, `Financeiro.gs`):** matrícula feita online (canal de origem
+  diferente de "Balcão") com desistência em até 7 dias úteis (segunda a sexta, sem descontar feriados) após o pagamento da
+  matrícula ("Data da matrícula") devolve 100% — essa regra é verificada antes das do edital. Se a matrícula online não tiver
+  data, a devolução fica [PREENCHER] até o gestor informar o valor. Um valor digitado pelo gestor fica marcado como manual e não é recalculado.
 - Se o aluno sair de "Desistente", a devolução pendente é cancelada sozinha.
+
+### 3b. Financeiro: matrículas recebidas (conciliação) e fluxo de caixa
+A aba **Financeiro** tem três visões:
+- **Matrículas recebidas**: um lançamento do tipo **Matrícula recebida** (entrada) para cada lead com "Valor recebido na matrícula"
+  preenchido, com a data da matrícula. Esse lançamento é gerado sozinho, inclusive para as matrículas que já existiam antes desta versão.
+  O financeiro marca a **caixa de seleção** quando o crédito aparece no extrato do banco, informa a **data do crédito** e clica em
+  **Salvar conciliação**. Ao salvar, o lançamento fica com a situação Efetivado e a data do pagamento preenchida. Desmarcar a caixa
+  volta o lançamento para Pendente. Cada mudança vai para o `Log`.
+  - Enquanto o recebimento está a confirmar, o valor e a data acompanham a ficha do lead.
+  - Se o valor for apagado da ficha, um recebimento ainda a confirmar é cancelado sozinho.
+  - Um recebimento já confirmado não muda mais sozinho.
+- **Comissões e devoluções**: os pagamentos (saídas), como antes.
+- **Fluxo de caixa**: entradas (matrículas) e saídas (comissões e devoluções) por mês, com o saldo do mês e o saldo acumulado.
+  - Para o que já foi realizado, o mês é o da data do crédito ou do pagamento.
+  - Para o que está pendente, o mês é o da data da matrícula (entradas) ou o da data prevista (saídas). Saídas pendentes sem data
+    prevista ficam na linha "Sem data prevista".
+  - Há duas opções: "Só realizado" e "Realizado + a realizar". Dá para filtrar por curso. Lançamentos cancelados não entram.
 
 ### 4. Dashboard (só gestor)
 Seção **Valores de matrícula e devoluções**: total recebido, a devolver, já devolvido e líquido, por curso e no total. Não depende do período.
@@ -235,6 +255,7 @@ Resposta: `{"ok": true, "data": ...}` ou `{"ok": false, "error": "mensagem", "co
 | `admin.anonimizar` | `{id, motivo, confirmacao: "ANONIMIZAR"}` | **(gestor)** pedido LGPD: anonimiza o lead, as anotações e o Log |
 | `admin.financeiro` | — | **(gestor)** gera os lançamentos que faltam e devolve lançamentos, resumo de comissões por atendente e regras de devolução |
 | `admin.salvarLancamento` | `{id, valor, previsto, dataPagamento, situacao, obs}` | **(gestor)** atualiza um lançamento (Efetivado exige valor e data; Cancelado exige observação) |
+| `admin.conciliarRecebimentos` | `{itens: [{id, confirmado, data (aaaa-mm-dd)}]}` | **(gestor)** confirmação bancária das matrículas recebidas (até 500 por vez); confirmado exige a data do crédito |
 | `admin.salvarRegrasDevolucao` | `{regras: [{curso, ingresso, ate, pct, obs}]}` | **(gestor)** regrava as regras do edital e recalcula as devoluções pendentes |
 | `registrarInteracao` | `{id, versao, canal, resultado, objecoes[], anotacao, novaEtapa, temperatura, proximaAcao, proximaData, motivoPerda, dataMatricula, mensalidadePaga, valorMatricula, motivoDesistencia, dataDesistencia, curso, ingresso}` | grava `Interacoes`, atualiza `Leads` e o `Log` numa só chamada |
 
